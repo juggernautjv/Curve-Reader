@@ -42,6 +42,9 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
 #splash p{margin:0;max-width:30em;color:var(--dim);font-size:13px}
 #splash .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 #err{color:var(--bad);font-size:12px;max-width:30em}
+#toast{position:absolute;left:10px;right:10px;bottom:10px;display:none;z-index:6;
+  background:#000000d9;border:1px solid var(--line);border-radius:9px;padding:9px 11px;
+  font-size:12px;line-height:1.35;pointer-events:none}
 </style>
 
 <div id="app">
@@ -290,23 +293,50 @@ async function startCam(){
   try{
     const st=await navigator.mediaDevices.getUserMedia({
       video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
-    V.srcObject=st; await V.play();
+    V.srcObject=st;
+    if(V.readyState<1||!V.videoWidth){
+      await new Promise(r=>{let done=0;const f=()=>{if(!done){done=1;r();}};
+        V.addEventListener('loadedmetadata',f,{once:true});
+        V.addEventListener('loadeddata',f,{once:true}); setTimeout(f,4000);});
+    }
+    try{ await V.play(); }catch(e){ /* iOS may need the gesture; frames still arrive */ }
     S.src='cam'; S.frozen=false; S.img=null;
     $('splash').style.display='none';
-    sizeWork(V.videoWidth,V.videoHeight);
+    if(V.videoWidth) sizeWork(V.videoWidth,V.videoHeight);
+    toast('Camera live — step 1: mark the plot box');
     loop();
   }catch(e){
     $('err').textContent='Camera refused: '+e.name+
       '. A sandboxed preview or an http:// page cannot open it — host this file on https:// and open it directly.';
   }
 }
+async function decode(file){
+  try{ return await createImageBitmap(file,{imageOrientation:'from-image'}); }catch(e){}
+  try{ return await createImageBitmap(file); }catch(e){}
+  return await new Promise((res,rej)=>{                 // Safari fallback, handles HEIC
+    const url=URL.createObjectURL(file), im=new Image();
+    im.onload=()=>{res(im);setTimeout(()=>URL.revokeObjectURL(url),1000);};
+    im.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('this image format could not be decoded'));};
+    im.src=url;
+  });
+}
 async function useImage(file){
-  const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});
-  if(V.srcObject){V.srcObject.getTracks().forEach(t=>t.stop());V.srcObject=null;}
-  S.src='img'; S.img=bmp; S.frozen=true;
-  $('splash').style.display='none';
-  sizeWork(bmp.width,bmp.height);
-  loop();
+  try{
+    if(!file) return;
+    toast('Loading image\u2026');
+    const bmp=await decode(file);
+    const w=bmp.naturalWidth||bmp.width, h=bmp.naturalHeight||bmp.height;
+    if(!w||!h) throw new Error('image decoded with zero size');
+    if(V.srcObject){V.srcObject.getTracks().forEach(t=>t.stop());V.srcObject=null;}
+    S.src='img'; S.img=bmp; S.frozen=true;
+    $('splash').style.display='none';
+    sizeWork(w,h);
+    toast('Image loaded \u2014 step 1: mark the plot box');
+    loop();
+  }catch(e){
+    $('err').textContent='Could not open that image: '+e.message;
+    toast('Could not open that image: '+e.message,1);
+  }
 }
 function sizeWork(w,h){
   if(!w||!h) return;
@@ -709,6 +739,17 @@ function drawLoupe(p){
   ctx.strokeStyle='#ffb340';ctx.lineWidth=1;ctx.stroke();
 }
 
+/* ---------- toast + error surface ---------- */
+function toast(m,bad){
+  let t=$('toast');
+  if(!t){ t=document.createElement('div'); t.id='toast'; $('stage').appendChild(t); }
+  t.textContent=m; t.style.display='block'; t.style.color=bad?'#f87171':'#e8eaed';
+  clearTimeout(t._h); t._h=setTimeout(()=>{t.style.display='none';},bad?9000:3500);
+}
+addEventListener('error',e=>toast('Error: '+(e.message||e.error||'unknown'),1));
+addEventListener('unhandledrejection',e=>
+  toast('Error: '+((e.reason&&e.reason.message)||e.reason||'unknown'),1));
+
 /* ---------- hints ---------- */
 function hint(){
   const h=$('hint');
@@ -721,8 +762,16 @@ function hint(){
 }
 
 /* ---------- loop ---------- */
+function ensureSize(){
+  if(S.src!=='cam'||!V.videoWidth) return;
+  if(work.width===0||work._vw!==V.videoWidth){ work._vw=V.videoWidth; sizeWork(V.videoWidth,V.videoHeight); }
+}
+let running=false;
 function loop(t){
+  if(t===undefined){ if(running) return; running=true; }
   requestAnimationFrame(loop);
+  ensureSize();
+  if(!work.width){ return; }
   if(S.src==='cam'&&!S.frozen){ if(!grab()) return; }
   else if(S.src==='img'&&!work.dirty){ grab(); work.dirty=true; }
   sizeView();
