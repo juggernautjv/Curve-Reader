@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Curve Reader — live graph to growth rate</title>
-<meta name="claude:search" content="A live camera tool that reads any 2D line graph and turns it into numbers. Point a phone at a plotted curve, tap the four corners of the plot box, type the axis values and units, pick the curve colour, and it extracts the trace and reports local slope, exponential growth rate and doubling time with a scrubbing cursor. Like WebPlotDigitizer but live and slope-aware.">
+<meta name="claude:search" content="A live camera tool that reads any 2D line graph and turns it into numbers. Point a phone at a plotted curve, tap a few ticks on each axis and name them, then tap anchor points along the curve and drag them into place. It reports local slope, exponential growth rate, doubling time and a fit error, with a scrubbing cursor. Like WebPlotDigitizer but live and slope-aware.">
 <style>
 :root{
   --bg:#0a0b0d; --panel:#141619; --panel2:#1c1f24; --line:#2a2e35;
@@ -109,7 +109,23 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
 .cands button.on{outline:2px solid var(--accent);outline-offset:1px}
 .cands button span{position:absolute;left:3px;right:3px;bottom:2px;font-size:9px;
   font-family:ui-monospace,monospace;color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}
+.refrow{display:flex;gap:6px;align-items:center;margin:5px 0}
+.rtag{flex:0 0 auto;width:34px;text-align:center;font-size:11px;font-weight:600;
+  padding:6px 0;border-radius:7px;font-family:ui-monospace,monospace}
 </style>
+
+<style>
+#tracebar{flex:0 0 auto;display:flex;gap:6px;padding:7px 10px;background:var(--panel);
+  border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+#tracebar::-webkit-scrollbar{display:none}
+#tracebar button{flex:0 0 auto;padding:6px 10px;border-radius:8px;font-size:12px;
+  display:flex;gap:6px;align-items:center}
+#tracebar button .dot{width:9px;height:9px;border-radius:50%}
+#tracebar button .mu{font-family:ui-monospace,monospace;font-size:11px;color:var(--dim)}
+#tracebar button.sel{border-color:var(--fg)}
+#tracebar button.sel .mu{color:var(--fg)}
+</style>
+<div id="tracebar"></div>
 
 <div id="panel">
   <div id="steps">
@@ -120,50 +136,63 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
 
   <div class="step show" data-step="0">
     <div class="row">
-      <button id="bMark">Mark plot box</button>
-      <button id="bFreeze" class="ghost">Freeze</button>
-      <span class="badge" id="calState">not set</span>
+      <button id="bAxX">+ X tick</button>
+      <button id="bAxY">+ Y tick</button>
+      <span class="badge" id="calState">need 2 x, 2 y</span>
     </div>
-    <div class="note">Tap the four corners of the plot area in order:
-      bottom-left → bottom-right → top-right → top-left. Drag to fine-tune, the loupe
-      shows the pixel. Perspective is corrected, so an angled shot is fine.</div>
-    <div class="grid4">
-      <div><label>x min</label><input id="xmin" class="num" value="0"></div>
-      <div><label>x max</label><input id="xmax" class="num" value="24"></div>
-      <div><label>y min</label><input id="ymin" class="num" value="0"></div>
-      <div><label>y max</label><input id="ymax" class="num" value="10"></div>
-    </div>
+    <div class="note">Tap 2–4 points along each axis at ticks you can name, then type what each
+      one is. A best-fit line through your taps straightens the axis for you, so the taps need
+      only be close. Three or more ticks let it work out linear vs log by itself.</div>
     <div class="grid">
       <div><label>x unit</label><input id="xunit" value="h"></div>
       <div><label>y unit</label><input id="yunit" value="OD"></div>
     </div>
     <div class="grid">
-      <div><label>x scale</label><select id="xlog"><option value="0">linear</option><option value="1">log₁₀</option></select></div>
-      <div><label>y scale</label><select id="ylog"><option value="0">linear</option><option value="1">log₁₀</option></select></div>
+      <div><label>x scale</label><select id="xlog">
+        <option value="auto">auto</option><option value="0">linear</option><option value="1">log</option></select></div>
+      <div><label>y scale</label><select id="ylog">
+        <option value="auto">auto</option><option value="0">linear</option><option value="1">log</option></select></div>
     </div>
+    <div id="refX"></div><div id="refY"></div>
+    <div class="row"><button id="bClearAx" class="ghost">Clear axes</button></div>
+    <div class="note">Shoot the plot square-on. Axis calibration corrects rotation and scale,
+      but not keystone from a steep angle.</div>
   </div>
-
   <div class="step" data-step="1">
     <div class="row">
-      <button id="bFind">Find curves</button>
-      <button id="bPick" class="ghost">Pick by tap</button>
-      <div class="sw" id="swatch"></div>
+      <button id="bAnchor" class="on">Anchor points</button>
+      <button id="bTrace" class="ghost">Freehand</button>
     </div>
-    <div class="cands" id="cands"></div>
     <div class="row">
-      <button id="bTrace" class="ghost">Trace with finger</button>
+      <button id="bUndo" class="ghost">Undo</button>
+      <button id="bClear" class="ghost">Clear</button>
       <button id="bSnap" class="on" style="flex:0 0 auto">Snap ✓</button>
     </div>
     <div class="row">
-      <label style="flex:1 1 100%;margin:0">colour tolerance <span class="num" id="tolV">62</span></label>
-      <input id="tol" type="range" min="12" max="150" value="62" style="width:100%">
+      <label style="flex:1 1 100%;margin:0">snap radius <span class="num" id="snapV">20</span> px
+        — 0 turns it off</label>
+      <input id="snapRng" type="range" min="0" max="60" value="20" style="width:100%">
+    </div>
+    <details style="margin:8px 0">
+      <summary style="font-size:12px;color:var(--dim);cursor:pointer">automatic trace detection (optional)</summary>
+      <div class="row" style="margin-top:8px">
+        <button id="bFind" class="ghost">Find curves</button>
+        <button id="bPick" class="ghost">Pick by tap</button>
+        <div class="sw" id="swatch"></div>
+      </div>
+      <div class="cands" id="cands"></div>
+    </details>
+    <div class="row">
+      <label style="flex:1 1 100%;margin:0">colour tolerance <span class="num" id="tolV">78</span></label>
+      <input id="tol" type="range" min="12" max="190" value="78" style="width:100%">
     </div>
     <div class="row">
       <label style="flex:1 1 100%;margin:0">smoothing <span class="num" id="smV">5</span> pts</label>
       <input id="sm" type="range" min="1" max="31" step="2" value="5" style="width:100%">
     </div>
-    <div class="note" id="pickNote">Tap once on the curve itself. On a crowded plot with many
-      overlapping traces, hand-tracing is more reliable than colour.</div>
+    <div class="note" id="pickNote">Colour detection is a shortcut, not the main path — it can
+      lock onto the wrong trace on a crowded plot and hand you a confident wrong answer.
+      Tracing shows you exactly what was measured.</div>
   </div>
 
   <div class="step" data-step="2">
@@ -181,9 +210,13 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
     <canvas id="chart"></canvas>
     <input id="scrub" type="range" min="0" max="1000" value="500">
     <div class="note" id="phases">—</div>
+    <div class="note" id="cmp" style="display:none;font-size:13px;line-height:1.7"></div>
+    <div class="note" id="warn" style="display:none;color:#fbbf24;border:1px solid #58431a;
+      background:#2a1f08;border-radius:8px;padding:8px 9px"></div>
     <div class="row">
       <button id="bCopy" class="ghost">Copy CSV</button>
       <button id="bReset" class="ghost">Reset</button>
+      <span class="badge" id="pts">0 pts</span>
       <span class="badge" id="fps">—</span>
     </div>
     <div class="note">µ is read from the curve as drawn. If y is a proxy signal with an offset
@@ -203,10 +236,12 @@ const S={
   img:null,            // ImageBitmap when still
   frozen:false,
   W:0,H:0,             // work-space size
-  pts:[],              // 4 calibration points in work space
   marking:false, drag:-1,
   picking:false, colour:null,
   manual:false, manPath:[], snap:true, snapR:20,
+  anchors:[], aDrag:-1, lost:false,
+  traces:[], active:0,
+  xrefs:[], yrefs:[], cal:null, quad:null, armed:null, rDrag:null, assumed:[],
   H:null, Hinv:null,
   data:[], analysis:null, cursor:0.5,
   fit:{s:1,ox:0,oy:0},  // work -> display
@@ -258,30 +293,99 @@ function inv3(m){
   return [A*k,(c*h-b*i)*k,(b*f-c*e)*k, B*k,(a*i-c*g)*k,(c*d-a*f)*k, C*k,(b*g-a*h)*k,(a*e-b*d)*k];
 }
 
-/* ---------- axis mapping ---------- */
-const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0;};
-function axisT(v,log){ return log ? Math.log10(Math.max(v,1e-12)) : v; }
-function axisI(v,log){ return log ? Math.pow(10,v) : v; }
-function buildCal(){
-  if(S.pts.length!==4){S.H=null;return;}
-  const xl=+$('xlog').value, yl=+$('ylog').value;
-  const x0=axisT(num($('xmin').value),xl), x1=axisT(num($('xmax').value),xl);
-  const y0=axisT(num($('ymin').value),yl), y1=axisT(num($('ymax').value),yl);
-  const dst=[{x:x0,y:y0},{x:x1,y:y0},{x:x1,y:y1},{x:x0,y:y1}];
-  S.H=homography(S.pts,dst);
-  S.Hinv=S.H?inv3(S.H):null;
-  $('calState').textContent = S.H ? 'locked' : 'bad quad';
-  $('calState').className = 'badge'+(S.H?' live':'');
+/* ---------- axis calibration from traced axes + named ticks ----------
+   The user taps 2-4 points along each axis and says what each one is.
+   A total-least-squares line through those taps IS the straightening.   */
+const num=v=>{const n=parseFloat(v);return isFinite(n)?n:NaN;};
+
+function fitLine(refs){
+  if(refs.length<2) return null;
+  let mx=0,my=0; for(const r of refs){mx+=r.p.x;my+=r.p.y;}
+  mx/=refs.length; my/=refs.length;
+  let sxx=0,syy=0,sxy=0;
+  for(const r of refs){const dx=r.p.x-mx,dy=r.p.y-my;sxx+=dx*dx;syy+=dy*dy;sxy+=dx*dy;}
+  const th=0.5*Math.atan2(2*sxy,sxx-syy);
+  return {o:{x:mx,y:my}, dir:{x:Math.cos(th),y:Math.sin(th)}};
 }
+function intersect(L1,L2){
+  const d=L1.dir.x*(-L2.dir.y)-L1.dir.y*(-L2.dir.x);
+  if(Math.abs(d)<1e-9) return null;
+  const rx=L2.o.x-L1.o.x, ry=L2.o.y-L1.o.y;
+  const t=(rx*(-L2.dir.y)-ry*(-L2.dir.x))/d;
+  return {x:L1.o.x+t*L1.dir.x, y:L1.o.y+t*L1.dir.y};
+}
+function lsq(ts,ws){
+  const n=ts.length; let st=0,sw=0,stt=0,stw=0,sww=0;
+  for(let i=0;i<n;i++){st+=ts[i];sw+=ws[i];stt+=ts[i]*ts[i];stw+=ts[i]*ws[i];sww+=ws[i]*ws[i];}
+  const dt=n*stt-st*st; if(Math.abs(dt)<1e-12) return null;
+  const A=(n*stw-st*sw)/dt, B=(sw-A*st)/n;
+  const dw=n*sww-sw*sw;
+  const r2=dw<=1e-15?1:Math.pow(n*stw-st*sw,2)/(dt*dw);
+  return {A,B,r2};
+}
+// value = A*t + B, or 10^(A*t+B) on a log axis; "auto" picks whichever fits better
+function fit1D(ts,vs,pref){
+  const lin=lsq(ts,vs);
+  let log=null;
+  if(vs.every(v=>v>0)) log=lsq(ts,vs.map(v=>Math.log10(v)));
+  let useLog;
+  if(pref==='1') useLog=!!log;
+  else if(pref==='0') useLog=false;
+  else useLog = !!(log&&lin&&ts.length>=3&&log.r2>lin.r2+1e-6);
+  const f=useLog?log:lin;
+  if(!f||!isFinite(f.A)||f.A===0) return null;
+  return {A:f.A,B:f.B,log:useLog,r2:f.r2};
+}
+const evAx=(f,t)=>f.log?Math.pow(10,f.A*t+f.B):f.A*t+f.B;
+const evT  =(f,t)=>f.A*t+f.B;                 // transformed (linear) space
+const invT =(f,w)=>(w-f.B)/f.A;
+
+function buildCal(){
+  S.cal=null; S.quad=null;
+  const XR=S.xrefs.filter(r=>isFinite(r.v)), YR=S.yrefs.filter(r=>isFinite(r.v));
+  const st=$('calState');
+  const need=[];
+  if(XR.length<2) need.push((2-XR.length)+' more x');
+  if(YR.length<2) need.push((2-YR.length)+' more y');
+  if(need.length){ st.textContent='need '+need.join(', '); st.className='badge'; return; }
+  const LX=fitLine(XR), LY=fitLine(YR);
+  const O=LX&&LY?intersect(LX,LY):null;
+  if(!O){ st.textContent='axes are parallel'; st.className='badge'; return; }
+  const det=LX.dir.x*LY.dir.y-LX.dir.y*LY.dir.x;
+  if(Math.abs(det)<1e-6){ st.textContent='axes too close in angle'; st.className='badge'; return; }
+  const comp=p=>{const dx=p.x-O.x,dy=p.y-O.y;
+    return {a:( dy*LY.dir.x-dx*LY.dir.y)/-det, b:(dx*LX.dir.y-dy*LX.dir.x)/-det};};
+  S.assumed=[];
+  if($('xlog').value==='auto'&&XR.length<3) S.assumed.push('x');
+  if($('ylog').value==='auto'&&YR.length<3) S.assumed.push('y');
+  const fx=fit1D(XR.map(r=>comp(r.p).a),XR.map(r=>r.v),$('xlog').value);
+  const fy=fit1D(YR.map(r=>comp(r.p).b),YR.map(r=>r.v),$('ylog').value);
+  if(!fx||!fy){ st.textContent='tick values do not vary'; st.className='badge'; return; }
+  S.cal={O,ux:LX.dir,uy:LY.dir,comp,fx,fy,LX,LY};
+  // region of interest for the optional colour detector
+  const as=XR.map(r=>comp(r.p).a), bs=YR.map(r=>comp(r.p).b);
+  const a0=Math.min(...as),a1=Math.max(...as),b0=Math.min(...bs),b1=Math.max(...bs);
+  const pad=0.08, da=(a1-a0)*pad, db=(b1-b0)*pad;
+  const P=(a,b)=>({x:O.x+a*LX.dir.x+b*LY.dir.x, y:O.y+a*LX.dir.y+b*LY.dir.y});
+  S.quad=[P(a0-da,b0-db),P(a1+da,b0-db),P(a1+da,b1+db),P(a0-da,b1+db)];
+  st.textContent=(fx.log?'log x':'lin x')+' · '+(fy.log?'log y':'lin y');
+  st.className='badge live';
+}
+function toT(u,v){                              // transformed, linear-in-pixel space
+  const c=S.cal.comp({x:u,y:v});
+  return {x:evT(S.cal.fx,c.a), y:evT(S.cal.fy,c.b)};
+}
+function fromTx(w){ return S.cal.fx.log?Math.pow(10,w):w; }
+function fromTy(w){ return S.cal.fy.log?Math.pow(10,w):w; }
 function toData(u,v){
-  const p=applyH(S.H,u,v);
-  return {x:axisI(p.x,+$('xlog').value), y:axisI(p.y,+$('ylog').value)};
+  const c=S.cal.comp({x:u,y:v});
+  return {x:evAx(S.cal.fx,c.a), y:evAx(S.cal.fy,c.b)};
 }
 function toPix(x,y){
-  if(!S.Hinv) return null;
-  const a=axisT(x,+$('xlog').value), b=axisT(y,+$('ylog').value);
-  const w=S.Hinv[6]*a+S.Hinv[7]*b+S.Hinv[8];
-  return {x:(S.Hinv[0]*a+S.Hinv[1]*b+S.Hinv[2])/w, y:(S.Hinv[3]*a+S.Hinv[4]*b+S.Hinv[5])/w};
+  if(!S.cal) return null;
+  const a=invT(S.cal.fx,S.cal.fx.log?Math.log10(Math.max(x,1e-12)):x);
+  const b=invT(S.cal.fy,S.cal.fy.log?Math.log10(Math.max(y,1e-12)):y);
+  return {x:S.cal.O.x+a*S.cal.ux.x+b*S.cal.uy.x, y:S.cal.O.y+a*S.cal.ux.y+b*S.cal.uy.y};
 }
 
 /* ---------- capture ---------- */
@@ -343,24 +447,27 @@ function sizeWork(w,h){
   const s=Math.min(1,WORKW/w);
   const nw=Math.round(w*s), nh=Math.round(h*s), ow=work.width, oh=work.height;
   work.width=nw; work.height=nh; work.dirty=false;
-  if(ow&&oh&&S.pts.length===4&&Math.abs(ow/oh-nw/nh)<0.02){
+  if(ow&&oh&&(S.xrefs.length||S.yrefs.length)&&Math.abs(ow/oh-nw/nh)<0.02){
     const kx=nw/ow, ky=nh/oh;                       // same shape, just rescale what's placed
-    S.pts=S.pts.map(q=>({x:q.x*kx,y:q.y*ky})); buildCal(); return;
+    for(const r of S.xrefs){r.p.x*=kx;r.p.y*=ky;}
+    for(const r of S.yrefs){r.p.x*=kx;r.p.y*=ky;}
+    for(const a of S.anchors){a.x*=kx;a.y*=ky;}
+    buildCal(); if(S.anchors.length) anchorsToData(); return;
   }
-  S.pts=[]; S.data=[]; S.colour=null; S.manPath=[]; S.analysis=null;
+  S.xrefs=[]; S.yrefs=[]; S.anchors=[]; S.data=[]; S.colour=null; S.manPath=[]; S.analysis=null;
+  if($('refX')) renderRefs();
   $('swatch').style.background=''; $('cands').innerHTML=''; buildCal();
   startMarking();
 }
-function startMarking(){
-  S.marking=true; S.pts=[]; S.picking=false; S.manual=false;
-  $('bMark').classList.add('on'); $('bTrace').classList.remove('on');
-  $('bPick').classList.remove('on'); showStep(0);
-}
+function startMarking(){ S.armed='x'; $('bAxX').classList.add('on'); showStep(0); }
 function autoFind(){
-  if(S.pts.length!==4) return;
+  if(!S.cal) return;
   const c=detectCurves(); showCands(c);
   if(c.length){ showStep(2); toast('Found '+c.length+' trace'+(c.length>1?'s':'')+' \u2014 reading'); }
-  else toast('No trace found. Tap \u201cTrace with finger\u201d and drag along the curve.',1);
+  else {
+    S.manual=true; S.picking=false; $('bTrace').classList.add('on'); showStep(1);
+    toast('No trace found \u2014 drag your finger along the curve instead.',1);
+  }
 }
 
 /* ---------- frame pipeline ---------- */
@@ -386,8 +493,8 @@ function inQuad(x,y,q){
 }
 
 function extract(){
-  if(!S.H||!S.colour||S.manual) return;
-  const q=S.pts;
+  if(!S.cal||!S.quad||!S.colour||S.manual) return;
+  const q=S.quad;
   let minU=1e9,maxU=-1e9,minV=1e9,maxV=-1e9;
   for(const p of q){minU=Math.min(minU,p.x);maxU=Math.max(maxU,p.x);minV=Math.min(minV,p.y);maxV=Math.max(maxV,p.y);}
   minU=Math.max(0,Math.floor(minU)); maxU=Math.min(work.width-1,Math.ceil(maxU));
@@ -414,7 +521,8 @@ function extract(){
       out.push({u,v});
     }
   }
-  if(out.length<6){S.data=[];return;}
+  if(out.length<6){ S.data=[]; S.lost=true; return; }
+  S.lost=false;
   const pts=out.map(p=>toData(p.u+.5,p.v+.5)).filter(p=>isFinite(p.x)&&isFinite(p.y));
   pts.sort((a,b)=>a.x-b.x);
   S.data=smooth(pts,+$('sm').value);
@@ -434,8 +542,8 @@ function smooth(p,k){
    A curve is thin and wide: it touches many image columns but puts few
    pixels in each. Fills, backgrounds and text fail one or the other.      */
 function detectCurves(){
-  if(S.pts.length!==4){ $('pickNote').textContent='Mark the plot box first (step 1).'; return []; }
-  const q=S.pts;
+  if(!S.quad){ $('pickNote').textContent='Calibrate both axes first (step 1).'; return []; }
+  const q=S.quad;
   let minU=1e9,maxU=-1e9,minV=1e9,maxV=-1e9;
   for(const p of q){minU=Math.min(minU,p.x);maxU=Math.max(maxU,p.x);minV=Math.min(minV,p.y);maxV=Math.max(maxV,p.y);}
   minU=Math.max(0,Math.floor(minU)); maxU=Math.min(work.width-1,Math.ceil(maxU));
@@ -443,42 +551,58 @@ function detectCurves(){
   const w=maxU-minU+1, h=maxV-minV+1;
   if(w<8||h<8) return [];
   const im=wctx.getImageData(minU,minV,w,h).data;
-  const N=4096;
-  const cnt=new Uint32Array(N), cols=new Uint32Array(N), last=new Int32Array(N).fill(-1);
-  const sr=new Uint32Array(N), sg=new Uint32Array(N), sb=new Uint32Array(N);
-  for(let i=0;i<w;i++){
-    const u=minU+i;
-    for(let j=0;j<h;j++){
-      const v=minV+j;
-      if(!inQuad(u+.5,v+.5,q)) continue;
-      const o=(j*w+i)*4, r=im[o],g=im[o+1],b=im[o+2];
-      const k=((r>>4)<<8)|((g>>4)<<4)|(b>>4);
-      cnt[k]++; sr[k]+=r; sg[k]+=g; sb[k]+=b;
-      if(last[k]!==i){ last[k]=i; cols[k]++; }
+  const N=4096, cnt=new Uint32Array(N), sr=new Uint32Array(N), sg=new Uint32Array(N), sb=new Uint32Array(N);
+  const inside=new Uint8Array(w*h);
+  for(let i=0;i<w;i++) for(let j=0;j<h;j++){
+    if(!inQuad(minU+i+.5,minV+j+.5,q)) continue;
+    inside[j*w+i]=1;
+    const o=(j*w+i)*4, r=im[o],g=im[o+1],b=im[o+2];
+    const k=((r>>4)<<8)|((g>>4)<<4)|(b>>4);
+    cnt[k]++; sr[k]+=r; sg[k]+=g; sb[k]+=b;
+  }
+  // camera noise and screen moire scatter one trace over many bins -> merge them
+  const order=[]; for(let k=0;k<N;k++) if(cnt[k]>0) order.push(k);
+  if(!order.length) return [];
+  order.sort((x,y)=>cnt[y]-cnt[x]);
+  const CL=[];
+  for(const k of order){
+    const r=sr[k]/cnt[k], g=sg[k]/cnt[k], b=sb[k]/cnt[k];
+    let hit=null;
+    for(const c of CL){ const dr=c.r-r,dg=c.g-g,db=c.b-b;
+      if(dr*dr+dg*dg+db*db < 58*58){hit=c;break;} }
+    if(hit){ const n=hit.n+cnt[k];
+      hit.r=(hit.r*hit.n+r*cnt[k])/n; hit.g=(hit.g*hit.n+g*cnt[k])/n;
+      hit.b=(hit.b*hit.n+b*cnt[k])/n; hit.n=n; }
+    else if(CL.length<14) CL.push({r,g,b,n:cnt[k],cols:new Uint8Array(w),nc:0,px:0});
+  }
+  if(CL.length<2) return [];
+  const bg=CL[0];
+  for(let i=0;i<w;i++) for(let j=0;j<h;j++){
+    if(!inside[j*w+i]) continue;
+    const o=(j*w+i)*4, r=im[o],g=im[o+1],b=im[o+2];
+    let bi=-1, bd=72*72;
+    for(let c=0;c<CL.length;c++){
+      const C=CL[c], dr=C.r-r, dg=C.g-g, db=C.b-b, d=dr*dr+dg*dg+db*db;
+      if(d<bd){bd=d;bi=c;}
     }
+    if(bi<0) continue;
+    const C=CL[bi]; C.px++;
+    if(!C.cols[i]){C.cols[i]=1;C.nc++;}
   }
-  let bgK=0; for(let k=0;k<N;k++) if(cnt[k]>cnt[bgK]) bgK=k;
-  const bg=[sr[bgK]/cnt[bgK],sg[bgK]/cnt[bgK],sb[bgK]/cnt[bgK]];
   const out=[];
-  for(let k=0;k<N;k++){
-    if(k===bgK||cols[k]<w*0.10||cnt[k]<12) continue;
-    const ppc=cnt[k]/cols[k];
-    if(ppc>h*0.30) continue;                    // a fill or a background band
-    const r=sr[k]/cnt[k],g=sg[k]/cnt[k],b=sb[k]/cnt[k];
-    const sat=Math.max(r,g,b)-Math.min(r,g,b);
-    const dbg=Math.hypot(r-bg[0],g-bg[1],b-bg[2]);
-    if(dbg<34) continue;                        // antialiasing halo of the background
-    const cover=cols[k]/w;
-    const score=cover*(1+sat/90)*(1/(1+Math.max(0,ppc-6)/8));
-    out.push({rgb:[r|0,g|0,b|0],score,cover,ppc,sat});
+  for(const C of CL){
+    if(C===bg||C.nc<w*0.06||C.px<10) continue;
+    const ppc=C.px/C.nc;
+    if(ppc>h*0.35) continue;
+    const dr=C.r-bg.r,dg=C.g-bg.g,db=C.b-bg.b;
+    if(dr*dr+dg*dg+db*db < 30*30) continue;
+    const sat=Math.max(C.r,C.g,C.b)-Math.min(C.r,C.g,C.b);
+    const cover=C.nc/w;
+    out.push({rgb:[Math.round(C.r),Math.round(C.g),Math.round(C.b)],
+              cover,ppc,sat,score:cover*(1+sat/90)/(1+Math.max(0,ppc-6)/8)});
   }
-  out.sort((a,b)=>b.score-a.score);
-  const keep=[];
-  for(const c of out){
-    if(keep.some(k=>Math.hypot(k.rgb[0]-c.rgb[0],k.rgb[1]-c.rgb[1],k.rgb[2]-c.rgb[2])<46)) continue;
-    keep.push(c); if(keep.length>=6) break;
-  }
-  return keep;
+  out.sort((x,y)=>y.score-x.score);
+  return out.slice(0,6);
 }
 function showCands(list){
   const box=$('cands'); box.innerHTML='';
@@ -497,7 +621,7 @@ function showCands(list){
   $('pickNote').textContent='Tap a swatch to switch trace. Each shows how much of the plot width it spans.';
 }
 function setColour(rgb){
-  S.colour=rgb.slice(); S.manual=false; S.manPath=[];
+  S.colour=rgb.slice(); S.manual=false; S.manPath=[]; S.auto=true; S.anchors=[];
   $('bTrace').classList.remove('on');
   $('swatch').style.background='rgb('+rgb.join(',')+')';
 }
@@ -527,6 +651,45 @@ function sampleColour(p){
   return [Math.round(r/9),Math.round(g/9),Math.round(b/9)];
 }
 
+/* ---------- anchors -> curve (monotone cubic, no overshoot) ---------- */
+function anchorsToData(){
+  if(!S.cal||S.anchors.length<2){ if(S.anchors.length<2) S.data=[]; return; }
+  const P=S.anchors.map(a=>toT(a.x,a.y)).filter(p=>isFinite(p.x)&&isFinite(p.y));
+  P.sort((a,b)=>a.x-b.x);
+  const xs=[],ys=[];
+  for(const p of P) if(!xs.length||p.x>xs[xs.length-1]+1e-9){xs.push(p.x);ys.push(p.y);}
+  const n=xs.length;
+  const b0=num($('base').value)||0;
+  const lg = ($('mode').value==='exp' && !S.cal.fy.log && ys.every(v=>v>b0));
+  const bb = lg?b0:0;
+  if(lg) for(let i=0;i<n;i++) ys[i]=Math.log(ys[i]-bb);
+  if(n>=6){                                   // light damping, ends pinned
+    for(let pass=0,k=n>=14?2:1;pass<k;pass++){
+      const t=ys.slice();
+      for(let i=1;i<n-1;i++) ys[i]=0.25*t[i-1]+0.5*t[i]+0.25*t[i+1];
+    }
+  }
+  if(n<2){ S.data=[]; return; }
+  const h=[],dl=[];
+  for(let i=0;i<n-1;i++){ h.push(xs[i+1]-xs[i]); dl.push((ys[i+1]-ys[i])/h[i]); }
+  const m=new Array(n);
+  m[0]=dl[0]; m[n-1]=dl[n-2];
+  for(let i=1;i<n-1;i++){
+    if(dl[i-1]*dl[i]<=0) m[i]=0;
+    else{ const w1=2*h[i]+h[i-1], w2=h[i]+2*h[i-1]; m[i]=(w1+w2)/(w1/dl[i-1]+w2/dl[i]); }
+  }
+  const N=240,out=[];
+  for(let k=0;k<N;k++){
+    const x=xs[0]+(xs[n-1]-xs[0])*k/(N-1);
+    let i=0; while(i<n-2&&x>xs[i+1]) i++;
+    const t=(x-xs[i])/h[i], t2=t*t, t3=t2*t;
+    const y=(2*t3-3*t2+1)*ys[i]+(t3-2*t2+t)*h[i]*m[i]
+           +(-2*t3+3*t2)*ys[i+1]+(t3-t2)*h[i]*m[i+1];
+    out.push({x:fromTx(x), y:lg?(Math.exp(y)+bb):fromTy(y)});
+  }
+  S.data=out; S.lost=false;
+}
+
 /* ---------- analysis ---------- */
 function linreg(xs,ys,i,j){
   const n=j-i+1; if(n<3) return null;
@@ -536,12 +699,17 @@ function linreg(xs,ys,i,j){
   const m=(n*sxy-sx*sy)/dx, c=(sy-m*sx)/n;
   const dy=n*syy-sy*sy;
   const r2=dy<=1e-15?1:Math.pow(n*sxy-sx*sy,2)/(dx*dy);
-  return {m,c,r2,n};
+  const Sxx=sxx-sx*sx/n, Syy=syy-sy*sy/n, Sxy=sxy-sx*sy/n;
+  const na=(S.anchors||[]).length, nd=Math.max(1,(S.data||[]).length);
+  const neff=na>2?Math.max(3,Math.round(na*(n/nd))):n;
+  const sse=Math.max(0,Syy-m*Sxy);
+  const se=(neff>2&&Sxx>0)?Math.sqrt(sse/((neff-2)*Sxx)):NaN;
+  return {m,c,r2,n,se,neff};
 }
 function analyse(){
   const d=S.data;
   S.analysis=null;
-  if(d.length<8||!S.H) return;
+  if(d.length<8||!S.cal) return;
   const exp=$('mode').value==='exp';
   const b=num($('base').value);
   const xs=[],ys=[];
@@ -561,25 +729,27 @@ function analyse(){
     local[i]=linreg(xs,ys,lo,hi);
   }
   // longest contiguous stretch with a very good straight-line fit
-  let best=null;
+  let best=null, usedThr=null;
   const minN=Math.max(6,Math.floor(xs.length*0.08));
-  for(let i=0;i+minN<xs.length;i++){
-    let sx=0,sy=0,sxx=0,sxy=0,syy=0,n=0;
-    for(let j=i;j<xs.length;j++){
-      const x=xs[j],y=ys[j];sx+=x;sy+=y;sxx+=x*x;sxy+=x*y;syy+=y*y;n++;
-      if(n<minN) continue;
-      const dxx=n*sxx-sx*sx, dyy=n*syy-sy*sy;
-      if(dxx<=0||dyy<=0) continue;
-      const r2=Math.pow(n*sxy-sx*sy,2)/(dxx*dyy);
-      if(r2>=0.995){
-        const L=xs[j]-xs[i];
-        if(!best||L>best.L){
-          const m=(n*sxy-sx*sy)/dxx;
-          best={i,j,L,m,c:(sy-m*sx)/n,r2,n};
+  for(const thr of [0.995,0.99,0.98,0.95]){
+    for(let i=0;i+minN<xs.length;i++){
+      let sx=0,sy=0,sxx=0,sxy=0,syy=0,n=0;
+      for(let j=i;j<xs.length;j++){
+        const x=xs[j],y=ys[j];sx+=x;sy+=y;sxx+=x*x;sxy+=x*y;syy+=y*y;n++;
+        if(n<minN) continue;
+        const dxx=n*sxx-sx*sx, dyy=n*syy-sy*sy;
+        if(dxx<=0||dyy<=0) continue;
+        const r2=Math.pow(n*sxy-sx*sy,2)/(dxx*dyy);
+        if(r2>=thr){
+          const L=xs[j]-xs[i];
+          if(!best||L>best.L){ const m=(n*sxy-sx*sy)/dxx;
+            best={i,j,L,m,c:(sy-m*sx)/n,r2,n}; }
         }
       }
     }
+    if(best){ usedThr=thr; break; }
   }
+  if(best){ const r=linreg(xs,ys,best.i,best.j); if(r){best.se=r.se;best.neff=r.neff;} }
   let mmax=0,imax=0;
   for(let i=0;i<local.length;i++) if(local[i]&&local[i].m>mmax){mmax=local[i].m;imax=i;}
   let lagEnd=null,statStart=null;
@@ -588,7 +758,19 @@ function analyse(){
     for(let i=0;i<local.length;i++) if(local[i]&&local[i].m>=th){lagEnd=xs[i];break;}
     for(let i=imax;i<local.length;i++) if(local[i]&&local[i].m<th){statStart=xs[i];break;}
   }
-  S.analysis={xs,ys,local,best,exp,mmax,lagEnd,statStart,
+  // a fixed pixel error is a huge RELATIVE error low on a linear axis
+  let lowAmp=null;
+  if(best&&exp&&S.cal&&!S.cal.fy.log){
+    const vs=S.yrefs.map(r=>r.v).filter(isFinite);
+    const yA=Math.min(...vs), yB=Math.max(...vs);
+    const seg=d.filter(p=>p.x>=xs[best.i]&&p.x<=xs[best.j]).map(p=>p.y);
+    if(seg.length){
+      const frac=(Math.max(...seg)-Math.min(...seg))/Math.max(1e-9,Math.abs(yB-yA));
+      if(frac<0.12) lowAmp=frac;
+      if(frac<0.02) best=null;                // below this it is noise, not a measurement
+    }
+  }
+  S.analysis={xs,ys,local,best,exp,mmax,lagEnd,statStart,usedThr,lowAmp,
     ymaxRaw:Math.max(...d.map(p=>p.y)), span};
 }
 
@@ -602,14 +784,36 @@ function fmt(v,p){
 function paintRead(){
   const A=S.analysis, xu=$('xunit').value||'x', yu=$('yunit').value||'y';
   $('kMu').textContent = A&&!A.exp ? 'slope dy/dx' : 'growth rate µ';
-  if(!A){ $('vMu').textContent='—';$('vTd').textContent='—';$('vR2').textContent='—';
-          $('phases').textContent=S.H?(S.colour||S.manual?'no curve found — adjust tolerance or trace by hand':'pick the curve colour'):'mark the plot box first'; return; }
+  $('pts').textContent=S.data.length+' pts';
+  if(!A){
+    $('vMu').textContent='—';$('vTd').textContent='—';$('vR2').textContent='—';
+    $('phases').textContent = !S.cal ? 'calibrate both axes first — tap ticks and name them'
+      : S.anchors.length===1 ? 'one point placed — tap at least one more'
+      : !S.anchors.length&&!S.auto ? 'tap points along the curve to trace it'
+      : S.lost ? 'trace lost at this tolerance — raise the colour tolerance slider, or trace with your finger'
+      : (S.colour||S.manual) ? 'curve found but too short or non-positive after baseline — check y\u2080 and the axis values'
+      : 'pick the curve colour';
+    return;
+  }
   const i=Math.min(A.xs.length-1,Math.max(0,Math.round(S.cursor*(A.xs.length-1))));
   const L=A.local[i];
   const m=L?L.m:NaN;
   $('vMu').innerHTML = fmt(m)+' <span class="u">'+(A.exp?'/'+xu:yu+'/'+xu)+'</span>';
+  if(A.best&&isFinite(A.best.se)&&A.best.m!==0&&Math.abs(A.best.se/A.best.m)>0.10)
+    $('vR2').parentElement.classList.remove('ok');
+  else $('vR2').parentElement.classList.add('ok');
   $('vTd').innerHTML = (A.exp&&m>0)? fmt(Math.LN2/m)+' <span class="u">'+xu+'</span>' : '—';
   $('vR2').textContent = L?L.r2.toFixed(4):'—';
+  const warn=$('warn'); const msgs=[];
+  if(S.assumed&&S.assumed.length) msgs.push('⚠ '+S.assumed.join(' and ')+
+    ' scale assumed LINEAR from only two ticks. If that axis is logarithmic this µ is badly '+
+    'wrong — add a third tick so it can tell, or set the scale by hand.');
+  if(A.lowAmp!=null) msgs.push('⚠ the fitted stretch spans only '+(A.lowAmp*100).toFixed(1)+
+      '% of the y-axis. On a linear axis that low, a few pixels of tracing error is a large '+
+      'relative error in y, so µ here can be off by tens of percent. Read µ from a log y-axis '+
+      'if you can, or trace only where the curve uses a good share of the axis.');
+  warn.style.display=msgs.length?'block':'none';
+  warn.textContent=msgs.join('  ');
   const B=A.best;
   let t='';
   if(B){
@@ -617,11 +821,29 @@ function paintRead(){
       +' over '+fmt(A.xs[B.i])+'–'+fmt(A.xs[B.j])+' '+xu
       +' (R²='+B.r2.toFixed(4)+', n='+B.n+')';
     if(A.exp&&B.m>0) t+=' · td '+fmt(Math.LN2/B.m)+' '+xu;
+    if(isFinite(B.se)) t+=' · ±'+fmt(B.se)+' (1 s.e.)';
+    if(A.usedThr&&A.usedThr<0.995) t+=' · loose fit, R² floor '+A.usedThr;
   } else t+='no straight stretch found';
   if(A.lagEnd!=null) t+=' · rise from '+fmt(A.lagEnd)+' '+xu;
   if(A.statStart!=null) t+=' · levels off '+fmt(A.statStart)+' '+xu;
   t+=' · peak y '+fmt(A.ymaxRaw)+' '+yu+' · '+S.data.length+' pts';
   $('phases').textContent=t;
+  const cmp=$('cmp'); const rows=[];
+  S.traces.forEach((tr,i)=>{
+    const B=(i===S.active)?A:tr.analysis;
+    if(B&&B.best) rows.push({n:tr.name,c:tr.col,m:B.best.m,se:B.best.se});
+  });
+  if(rows.length>1){
+    cmp.style.display='block';
+    let html=rows.map(r=>'<span style="color:'+r.c+'">●</span> '+r.n+' '+fmt(r.m)+
+      (isFinite(r.se)?' ±'+fmt(r.se):'')).join(' &nbsp; ');
+    const ms=rows.map(r=>r.m).filter(v=>v>0);
+    if(ms.length>1){
+      const hi=Math.max(...ms), lo=Math.min(...ms);
+      html+=' &nbsp; <b>ratio '+(hi/lo).toFixed(2)+'×</b>';
+    }
+    cmp.innerHTML=html+' &nbsp; <span style="opacity:.6">'+(A.exp?'µ /'+xu:yu+'/'+xu)+'</span>';
+  } else cmp.style.display='none';
 }
 
 /* ---------- chart ---------- */
@@ -634,9 +856,14 @@ function paintChart(){
   const A=S.analysis; if(!A){return;}
   const P=8;
   const xs=A.xs, ys=A.ys;
-  const x0=xs[0],x1=xs[xs.length-1];
-  let y0=Infinity,y1=-Infinity;
-  for(const y of ys){y0=Math.min(y0,y);y1=Math.max(y1,y);}
+  let x0=xs[0],x1=xs[xs.length-1],y0=Infinity,y1=-Infinity;
+  S.traces.forEach((t,ti)=>{                      // common scale across traces
+    const B=(ti===S.active)?A:t.analysis;
+    if(!B||!B.xs||!B.xs.length) return;
+    x0=Math.min(x0,B.xs[0]); x1=Math.max(x1,B.xs[B.xs.length-1]);
+    for(const y of B.ys){y0=Math.min(y0,y);y1=Math.max(y1,y);}
+  });
+  if(!isFinite(y0)){ for(const y of ys){y0=Math.min(y0,y);y1=Math.max(y1,y);} }
   if(y1-y0<1e-9){y1=y0+1;}
   const X=v=>P+(v-x0)/(x1-x0)*(w-2*P);
   const Y=v=>h-P-(v-y0)/(y1-y0)*(h-2*P);
@@ -660,10 +887,16 @@ function paintChart(){
     cctx.strokeStyle='var(--accent)';cctx.strokeStyle='#ffb340';
     cctx.setLineDash([5,4]);cctx.lineWidth=1.5;cctx.stroke();cctx.setLineDash([]);
   }
-  // transformed curve
-  cctx.beginPath();
-  for(let i=0;i<xs.length;i++) i?cctx.lineTo(X(xs[i]),Y(ys[i])):cctx.moveTo(X(xs[i]),Y(ys[i]));
-  cctx.strokeStyle='#e8eaed';cctx.lineWidth=2;cctx.stroke();
+  // every trace, on shared axes
+  S.traces.forEach((t,ti)=>{
+    const B=(ti===S.active)?A:t.analysis;
+    if(!B||!B.xs||B.xs.length<2) return;
+    cctx.beginPath();
+    for(let i=0;i<B.xs.length;i++)
+      i?cctx.lineTo(X(B.xs[i]),Y(B.ys[i])):cctx.moveTo(X(B.xs[i]),Y(B.ys[i]));
+    cctx.strokeStyle=t.col; cctx.lineWidth=(ti===S.active)?2:1.3;
+    cctx.globalAlpha=(ti===S.active)?1:.55; cctx.stroke(); cctx.globalAlpha=1;
+  });
   // cursor
   const ci=Math.min(xs.length-1,Math.max(0,Math.round(S.cursor*(xs.length-1))));
   const cx=X(xs[ci]);
@@ -692,45 +925,61 @@ function paintView(){
   ctx.clearRect(0,0,r.width,r.height);
   if(!work.width) return;
   ctx.drawImage(work,S.fit.ox,S.fit.oy,work.width*S.fit.s,work.height*S.fit.s);
-  // quad
-  if(S.pts.length){
-    ctx.beginPath();
-    S.pts.forEach((p,i)=>{const q=D(p);i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y);});
-    if(S.pts.length===4) ctx.closePath();
-    ctx.strokeStyle='#ffb340';ctx.lineWidth=1.5;ctx.stroke();
-    const lab=['BL','BR','TR','TL'];
-    S.pts.forEach((p,i)=>{
-      const q=D(p);
-      ctx.beginPath();ctx.arc(q.x,q.y,S.drag===i?10:7,0,7);
-      ctx.fillStyle=S.drag===i?'#ffb340':'#ffb34099';ctx.fill();
-      ctx.strokeStyle='#1a1200';ctx.lineWidth=1.5;ctx.stroke();
-      ctx.fillStyle='#ffb340';ctx.font='600 10px ui-monospace,monospace';
-      ctx.fillText(lab[i],q.x+11,q.y-9);
+  // fitted axes and the ticks that define them
+  if(S.cal){
+    const r=$('stage').getBoundingClientRect(), L=Math.max(r.width,r.height)*2;
+    [[S.cal.LX,'#ffb340'],[S.cal.LY,'#4ade80']].forEach(([A,col])=>{
+      const o=D(A.o), d={x:A.dir.x*S.fit.s,y:A.dir.y*S.fit.s};
+      ctx.beginPath();
+      ctx.moveTo(o.x-d.x*L,o.y-d.y*L); ctx.lineTo(o.x+d.x*L,o.y+d.y*L);
+      ctx.strokeStyle=col; ctx.globalAlpha=.45; ctx.lineWidth=1.5; ctx.stroke(); ctx.globalAlpha=1;
     });
   }
-  // extracted curve
-  if(S.data.length>1&&S.Hinv){
-    ctx.beginPath();let st=false;
-    for(const p of S.data){
-      const k=toPix(p.x,p.y); if(!k) continue;
+  [['x','#ffb340'],['y','#4ade80']].forEach(([ax,col])=>{
+    S[ax+'refs'].forEach((rf,i)=>{
+      const q=D(rf.p), act=(S.rDrag&&S.rDrag.ax===ax&&S.rDrag.i===i);
+      ctx.beginPath();ctx.arc(q.x,q.y,act?10:7,0,7);
+      ctx.fillStyle='#0a0b0d';ctx.fill();
+      ctx.strokeStyle=col;ctx.lineWidth=2.5;ctx.stroke();
+      ctx.fillStyle=col;ctx.font='600 11px ui-monospace,monospace';
+      ctx.fillText(ax.toUpperCase()+(i+1)+(isFinite(rf.v)?'='+rf.v:''),q.x+12,q.y-9);
+    });
+  });
+  // every trace, active one emphasised
+  if(S.cal) S.traces.forEach((t,i)=>{
+    const dat=(i===S.active)?S.data:t.data;
+    if(!dat||dat.length<2) return;
+    ctx.beginPath(); let st=false;
+    for(const pt of dat){
+      const k=toPix(pt.x,pt.y); if(!k||!isFinite(k.x)||!isFinite(k.y)) continue;
       const q=D(k); st?ctx.lineTo(q.x,q.y):(ctx.moveTo(q.x,q.y),st=true);
     }
-    ctx.strokeStyle='#4ade80';ctx.lineWidth=2.5;ctx.globalAlpha=.9;ctx.stroke();ctx.globalAlpha=1;
-    const A=S.analysis;
-    if(A){
-      const ci=Math.min(S.data.length-1,Math.max(0,Math.round(S.cursor*(S.data.length-1))));
-      const k=toPix(S.data[ci].x,S.data[ci].y);
-      if(k){const q=D(k);
-        ctx.beginPath();ctx.arc(q.x,q.y,7,0,7);
-        ctx.fillStyle='#0a0b0d';ctx.fill();
-        ctx.strokeStyle='#4ade80';ctx.lineWidth=2.5;ctx.stroke();
-        ctx.fillStyle='#e8eaed';ctx.font='600 12px ui-monospace,monospace';
-        const t=fmt(S.data[ci].x)+', '+fmt(S.data[ci].y);
-        const tw=ctx.measureText(t).width;
-        ctx.fillStyle='#0a0b0dcc';ctx.fillRect(q.x+10,q.y-20,tw+10,18);
-        ctx.fillStyle='#e8eaed';ctx.fillText(t,q.x+15,q.y-7);
-      }
+    ctx.strokeStyle=t.col; ctx.lineWidth=(i===S.active)?2.8:1.6;
+    ctx.globalAlpha=(i===S.active)?.95:.5; ctx.stroke(); ctx.globalAlpha=1;
+  });
+  if(S.data.length>1&&S.cal&&S.analysis){
+    const ci=Math.min(S.data.length-1,Math.max(0,Math.round(S.cursor*(S.data.length-1))));
+    const k=toPix(S.data[ci].x,S.data[ci].y);
+    if(k&&isFinite(k.x)){
+      const q=D(k);
+      ctx.beginPath();ctx.arc(q.x,q.y,7,0,7);
+      ctx.fillStyle='#0a0b0d';ctx.fill();
+      ctx.strokeStyle=S.traces[S.active].col;ctx.lineWidth=2.5;ctx.stroke();
+      const t=fmt(S.data[ci].x)+', '+fmt(S.data[ci].y);
+      ctx.font='600 12px ui-monospace,monospace';
+      const tw=ctx.measureText(t).width;
+      ctx.fillStyle='#0a0b0dcc';ctx.fillRect(q.x+10,q.y-20,tw+10,18);
+      ctx.fillStyle='#e8eaed';ctx.fillText(t,q.x+15,q.y-7);
     }
+  }
+  if(S.anchors.length){
+    const ac=S.traces[S.active].col;
+    S.anchors.forEach((a,i)=>{
+      const q=D(a), act=(S.aDrag===i);
+      ctx.beginPath();ctx.arc(q.x,q.y,act?10:6.5,0,7);
+      ctx.fillStyle='#0a0b0d';ctx.fill();
+      ctx.strokeStyle=act?'#ffb340':ac;ctx.lineWidth=2.5;ctx.stroke();
+    });
   }
   if(S.manual&&S.manPath.length>1){
     ctx.beginPath();
@@ -766,14 +1015,91 @@ addEventListener('error',e=>toast('Error: '+(e.message||e.error||'unknown'),1));
 addEventListener('unhandledrejection',e=>
   toast('Error: '+((e.reason&&e.reason.message)||e.reason||'unknown'),1));
 
+/* ---------- traces: one calibration, several curves ---------- */
+const TCOL=['#4ade80','#60a5fa','#f472b6','#fbbf24'];
+const TNAME=['A','B','C','D'];
+function makeTrace(i){ return {name:TNAME[i],col:TCOL[i],anchors:[],data:[],analysis:null,colour:null}; }
+function syncActive(){
+  const t=S.traces[S.active]; if(!t) return;
+  t.anchors=S.anchors; t.data=S.data; t.analysis=S.analysis; t.colour=S.colour;
+}
+function loadActive(i){
+  S.active=i; const t=S.traces[i];
+  S.anchors=t.anchors; S.data=t.data; S.analysis=t.analysis; S.colour=t.colour;
+  S.aDrag=-1; S.manPath=[];
+}
+function recomputeAll(){
+  syncActive(); const keep=S.active;
+  for(let i=0;i<S.traces.length;i++){
+    const t=S.traces[i];
+    S.anchors=t.anchors; S.data=t.data; S.analysis=t.analysis;
+    if(t.anchors.length>=2){ anchorsToData(); analyse(); t.data=S.data; t.analysis=S.analysis; }
+  }
+  loadActive(keep);
+}
+function renderTraces(){
+  const bar=$('tracebar'); bar.innerHTML='';
+  S.traces.forEach((t,i)=>{
+    const b=document.createElement('button');
+    if(i===S.active) b.classList.add('sel');
+    const m=t.analysis&&t.analysis.best?t.analysis.best.m:null;
+    b.innerHTML='<span class="dot" style="background:'+t.col+'"></span>'+t.name+
+      '<span class="mu" id="mu'+i+'">'+(m!=null?fmt(m):'—')+'</span>';
+    b.onclick=()=>{ syncActive(); loadActive(i); renderTraces(); };
+    bar.appendChild(b);
+  });
+  if(S.traces.length<4){
+    const add=document.createElement('button'); add.className='ghost'; add.textContent='+';
+    add.onclick=()=>{ syncActive(); S.traces.push(makeTrace(S.traces.length));
+      loadActive(S.traces.length-1); renderTraces(); showStep(1);
+      toast('Trace '+S.traces[S.active].name+' — tap points along the next curve'); };
+    bar.appendChild(add);
+  }
+  if(S.traces.length>1){
+    const del=document.createElement('button'); del.className='ghost'; del.textContent='×';
+    del.onclick=()=>{ S.traces.splice(S.active,1);
+      S.traces.forEach((t,i)=>{t.name=TNAME[i];t.col=TCOL[i];});
+      loadActive(Math.max(0,S.active-1)); renderTraces(); };
+    bar.appendChild(del);
+  }
+}
+
+/* ---------- reference tick rows ---------- */
+function renderRefs(){
+  for(const ax of ['x','y']){
+    const box=$('ref'+ax.toUpperCase()), list=S[ax+'refs'];
+    box.innerHTML='';
+    list.forEach((r,i)=>{
+      const row=document.createElement('div'); row.className='refrow';
+      const tag=document.createElement('span'); tag.className='rtag';
+      tag.textContent=ax.toUpperCase()+(i+1);
+      tag.style.background=ax==='x'?'#ffb34022':'#4ade8022';
+      tag.style.color=ax==='x'?'#ffb340':'#4ade80';
+      const inp=document.createElement('input'); inp.className='num';
+      inp.type='text'; inp.inputMode='decimal';
+      inp.placeholder='value in '+($(ax+'unit').value||ax);
+      inp.value=isFinite(r.v)?String(r.v):'';
+      inp.addEventListener('input',()=>{ r.v=num(inp.value); buildCal(); recomputeAll(); });
+      const del=document.createElement('button'); del.className='ghost'; del.textContent='×';
+      del.style.flex='0 0 auto'; del.style.padding='6px 10px';
+      del.onclick=()=>{ list.splice(i,1); renderRefs(); buildCal(); recomputeAll(); };
+      row.append(tag,inp,del); box.appendChild(row);
+    });
+  }
+}
+
 /* ---------- hints ---------- */
 function hint(){
   const h=$('hint');
-  if(S.picking) h.innerHTML='<b>Tap the curve</b> to sample its colour.';
+  if(S.aDrag>=0) h.innerHTML='<b>Drag to position</b> — the loupe shows the pixel under your finger.';
+  else if(S.picking) h.innerHTML='<b>Tap the curve</b> to sample its colour.';
   else if(S.manual) h.innerHTML='<b>Drag along the curve</b>'+(S.snap?' — it snaps to the nearest trace pixel':'')+'. Release to finish.';
-  else if(S.pts.length<4) h.innerHTML='<b>Tap corner '+(S.pts.length+1)+' of 4</b> on the plot box — '+
-      ['bottom-left','bottom-right','top-right','top-left'][Math.min(3,S.pts.length)];
-  else if(S.pts.length===4&&!S.colour&&!S.manual) h.innerHTML='Box locked. <b>Step 2:</b> pick the curve colour.';
+  else if(S.armed) h.innerHTML='<b>Tap a '+S.armed.toUpperCase()+
+      ' axis tick</b>, then type what it is.';
+  else if(!S.cal) h.innerHTML='<b>Step 1:</b> add 2 ticks on each axis and name them.';
+  else if(S.cal&&!S.anchors.length&&!S.data.length)
+    h.innerHTML='<b>Tap along the curve</b> — 6 to 12 points is plenty. Drag any one to correct it.';
+  else if(S.anchors.length&&S.anchors.length<2) h.innerHTML='<b>One more point</b> to make a curve.';
   else h.textContent='';
 }
 
@@ -790,12 +1116,18 @@ function loop(t){
   if(!work.width){ return; }
   if(S.src==='cam'&&!S.frozen){ if(!grab()) return; }
   else if(S.src==='img'&&!work.dirty){ grab(); work.dirty=true; }
-  sizeView();
-  if(S.H){
-    if(S.colour&&!S.manual) extract();
+  S.traces=[makeTrace(0)]; loadActive(0); renderTraces();
+renderRefs(); buildCal(); sizeView();
+  if(S.cal){
+    if(S.auto&&S.colour&&!S.manual&&!S.anchors.length) extract();
     if(S.data.length) analyse();
   }
   paintView(); paintRead(); paintChart(); hint();
+  S.traces.forEach((t,i)=>{
+    const e=$('mu'+i); if(!e) return;
+    const B=(i===S.active)?S.analysis:t.analysis;
+    e.textContent=(B&&B.best)?fmt(B.best.m):'—';
+  });
   if(t){ fcount++; if(t-ftime>1000){$('fps').textContent=fcount+' fps'; fcount=0; ftime=t;} }
 }
 
@@ -808,54 +1140,70 @@ view.addEventListener('pointerdown',e=>{
   if(!work.width) return;
   try{ view.setPointerCapture(e.pointerId); }catch(_){}
   const p=evPt(e);
+
   if(S.picking){
     setColour(sampleColour(p));
     S.picking=false; $('bPick').classList.remove('on');
-    [...$('cands').children].forEach(e=>e.classList.remove('on'));
-    showStep(2);
+    [...$('cands').children].forEach(x=>x.classList.remove('on'));
+    showStep(2); return;
+  }
+
+  // ---- grab an existing axis tick ----
+  let hit=null, hd=26/S.fit.s;
+  for(const ax of ['x','y']) S[ax+'refs'].forEach((rf,i)=>{
+    const d=Math.hypot(rf.p.x-p.x,rf.p.y-p.y); if(d<hd){hd=d;hit={ax,i};}});
+  if(hit){ S.rDrag=hit; S.loupe=p; return; }
+
+  // ---- arming a new axis tick ----
+  if(S.armed){
+    const ax=S.armed;
+    S[ax+'refs'].push({p:p,v:NaN});
+    S.armed=null; $('bAxX').classList.remove('on'); $('bAxY').classList.remove('on');
+    renderRefs(); buildCal(); S.loupe=null;
+    const box=$('ref'+ax.toUpperCase()), inp=box.querySelectorAll('input');
+    if(inp.length) inp[inp.length-1].focus();
     return;
   }
-  if(S.manual){
-    // learn the trace colour from where the finger lands, so snapping works
-    if(!S.colour){ const c=sampleColour(p); S.colour=c;
-      $('swatch').style.background='rgb('+c.join(',')+')'; }
-    const q=snapY(p);
-    S.manPath=[q]; S.loupe=q; return;
+  if(!S.cal){ toast('Add 2 ticks on each axis first, and name them.',1); return; }
+
+  // ---- tracing ----
+  if(S.manual){                                   // freehand sweep
+    if(!S.colour) S.colour=sampleColour(p);
+    const q=snapY(p); S.manPath=[q]; S.loupe=q; return;
   }
-  if(S.marking){ S.loupe=p; if(S.pts.length<4) S.pts.push(p); S.drag=S.pts.length-1; return; }
-  // drag an existing corner
-  let bi=-1,bd=22/S.fit.s;
-  S.pts.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<bd){bd=d;bi=i;}});
-  if(bi>=0){S.drag=bi;S.loupe=p;}
-  else if(S.pts.length<4){                       // no button press needed
-    S.marking=true; $('bMark').classList.add('on');
-    S.pts.push(p); S.drag=S.pts.length-1; S.loupe=p;
+  let ai=-1,ad=26/S.fit.s;                        // anchors: grab the nearest, else drop one
+  S.anchors.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<ad){ad=d;ai=i;}});
+  if(ai>=0){ S.aDrag=ai; }
+  else{
+    if(!S.colour) S.colour=sampleColour(p);
+    S.anchors.push(snapY(p)); S.aDrag=S.anchors.length-1;
   }
-  else if(S.analysis){ scrubFromX(p); }
+  S.loupe=p; anchorsToData();
 });
+
 view.addEventListener('pointermove',e=>{
   if(!work.width) return;
   const p=evPt(e);
+  if(S.rDrag){ S[S.rDrag.ax+'refs'][S.rDrag.i].p=p; S.loupe=p; buildCal();
+    if(S.anchors.length) anchorsToData(); return; }
+  if(S.aDrag>=0){ S.anchors[S.aDrag]=snapY(p); S.loupe=p; anchorsToData(); return; }
   if(S.manual&&S.manPath.length){
-    const q=snapY(p);
-    const l=S.manPath[S.manPath.length-1];
+    const q=snapY(p), l=S.manPath[S.manPath.length-1];
     if(Math.abs(q.x-l.x)>1.2) S.manPath.push(q);
     S.loupe=q; return;
   }
-  if(S.drag>=0){ S.pts[S.drag]=p; S.loupe=p; buildCal(); return; }
-  if(e.buttons&&S.analysis) scrubFromX(p);
+
 });
+
 view.addEventListener('pointerup',()=>{
   if(S.manual&&S.manPath.length>4) commitManual();
-  if(S.drag>=0&&S.pts.length===4) buildCal();
-  if(S.marking&&S.pts.length===4){
-    S.marking=false; $('bMark').classList.remove('on'); buildCal();
-    showStep(1); setTimeout(autoFind,80);
-  }
+  if(S.aDrag>=0){ anchorsToData(); S.aDrag=-1; }
+  if(S.rDrag){ buildCal(); recomputeAll(); S.rDrag=null; }
   S.drag=-1; S.loupe=null;
 });
+
 function scrubFromX(p){
-  if(!S.H||!S.data.length) return;
+  if(!S.cal||!S.data.length) return;
   const d=toData(p.x,p.y);
   const xs=S.data.map(q=>q.x);
   const x0=xs[0],x1=xs[xs.length-1];
@@ -863,11 +1211,14 @@ function scrubFromX(p){
   $('scrub').value=Math.round(S.cursor*1000);
 }
 function commitManual(){
-  const pts=S.manPath.map(p=>toData(p.x,p.y)).filter(p=>isFinite(p.x)&&isFinite(p.y));
-  pts.sort((a,b)=>a.x-b.x);
-  S.data=smooth(pts,+$('sm').value);
-  S.manual=false; $('bTrace').classList.remove('on'); S.manPath=[];
-  analyse(); showStep(2);
+  const src=S.manPath.slice();                    // thin the sweep down to editable anchors
+  if(src.length>2){
+    const step=Math.max(1,Math.floor(src.length/14));
+    S.anchors=src.filter((_,i)=>i%step===0||i===src.length-1);
+  }
+  S.manual=false; $('bTrace').classList.remove('on'); $('bAnchor').classList.add('on');
+  S.manPath=[]; anchorsToData(); analyse(); showStep(2);
+  toast('Traced \u2014 drag any point to correct it');
 }
 
 /* chart scrub */
@@ -890,33 +1241,61 @@ $('bShot').onclick=()=>$('shotIn').click();
 $('bFile').onclick=()=>$('fileIn').click();
 $('fileIn').onchange=e=>e.target.files[0]&&useImage(e.target.files[0]);
 $('shotIn').onchange=e=>e.target.files[0]&&useImage(e.target.files[0]);
-$('bMark').onclick=()=>{
-  if(S.marking){ S.marking=false; $('bMark').classList.remove('on'); }
-  else { S.data=[]; S.analysis=null; startMarking(); }
-};
+function arm(ax){
+  S.armed = (S.armed===ax) ? null : ax;
+  $('bAxX').classList.toggle('on',S.armed==='x');
+  $('bAxY').classList.toggle('on',S.armed==='y');
+}
+$('bAxX').onclick=()=>arm('x');
+$('bAxY').onclick=()=>arm('y');
+$('bClearAx').onclick=()=>{ S.xrefs=[];S.yrefs=[];S.armed=null;
+  $('bAxX').classList.remove('on');$('bAxY').classList.remove('on');
+  renderRefs(); buildCal(); };
 $('bFreeze').onclick=()=>{ if(S.src!=='cam')return; S.frozen=!S.frozen;
   $('bFreeze').classList.toggle('on',S.frozen); $('bFreeze').textContent=S.frozen?'Go live':'Freeze'; };
 $('bFind').onclick=()=>{
   if(S.src==='cam'&&!S.frozen){S.frozen=true;$('bFreeze').classList.add('on');$('bFreeze').textContent='Go live';}
-  showCands(detectCurves());
+  S.anchors=[]; S.auto=true; showCands(detectCurves());
 };
 $('bSnap').onclick=()=>{S.snap=!S.snap;
   $('bSnap').classList.toggle('on',S.snap);$('bSnap').textContent=S.snap?'Snap ✓':'Snap ✗';};
+$('snapRng').addEventListener('input',e=>{
+  S.snapR=+e.target.value; S.snap=S.snapR>0; $('snapV').textContent=e.target.value;
+  $('bSnap').classList.toggle('on',S.snap); $('bSnap').textContent=S.snap?'Snap ✓':'Snap ✗';});
+$('bAnchor').onclick=()=>{S.manual=false;S.picking=false;S.manPath=[];
+  $('bAnchor').classList.add('on');$('bTrace').classList.remove('on');$('bPick').classList.remove('on');};
+$('bUndo').onclick=()=>{S.anchors.pop();anchorsToData();
+  if(!S.anchors.length){S.data=[];S.analysis=null;} syncActive();};
+$('bClear').onclick=()=>{S.anchors=[];S.manPath=[];S.data=[];S.analysis=null;S.auto=false;
+  S.colour=null;$('swatch').style.background='';syncActive();renderTraces();};
 $('bPick').onclick=()=>{S.picking=!S.picking;S.manual=false;$('bPick').classList.toggle('on',S.picking);};
-$('bTrace').onclick=()=>{S.manual=!S.manual;S.picking=false;S.manPath=[];S.data=[];
+$('bTrace').onclick=()=>{S.manual=!S.manual;S.picking=false;S.manPath=[];S.anchors=[];S.data=[];
+  $('bAnchor').classList.toggle('on',!S.manual);
   if(S.manual&&S.src==='cam'){S.frozen=true;$('bFreeze').classList.add('on');$('bFreeze').textContent='Go live';}
   $('bTrace').classList.toggle('on',S.manual);};
 ['tol','sm','win'].forEach(id=>$(id).addEventListener('input',e=>{
   $({tol:'tolV',sm:'smV',win:'winV'}[id]).textContent=e.target.value;}));
-['xmin','xmax','ymin','ymax','xlog','ylog'].forEach(id=>$(id).addEventListener('input',buildCal));
-$('bReset').onclick=()=>{S.pts=[];S.data=[];S.colour=null;S.manual=false;S.analysis=null;
+['xlog','ylog'].forEach(id=>$(id).addEventListener('input',()=>{ buildCal(); recomputeAll(); }));
+['mode','base'].forEach(id=>$(id).addEventListener('input',recomputeAll));
+['xunit','yunit'].forEach(id=>$(id).addEventListener('input',renderRefs));
+$('bReset').onclick=()=>{S.xrefs=[];S.yrefs=[];S.armed=null;S.rDrag=null;
+  S.traces=[makeTrace(0)];loadActive(0);renderTraces();
+  S.data=[];S.colour=null;S.manual=false;S.analysis=null;renderRefs();
+  S.anchors=[];S.aDrag=-1;S.auto=false;
   S.manPath=[];$('cands').innerHTML='';$('swatch').style.background='';
   $('bTrace').classList.remove('on');$('bPick').classList.remove('on');buildCal();showStep(0);};
 $('bCopy').onclick=async()=>{
   const xu=$('xunit').value,yu=$('yunit').value;
-  let t='# curve reader export\n'+(S.analysis&&S.analysis.best?
-    '# best fit slope,'+S.analysis.best.m+',R2,'+S.analysis.best.r2+'\n':'')+
-    'x_'+xu+',y_'+yu+'\n'+S.data.map(p=>p.x+','+p.y).join('\n');
+  syncActive();
+  let t='# curve reader export\n# mode,'+$('mode').value+',baseline,'+$('base').value+'\n'+
+        '# x scale,'+(S.cal&&S.cal.fx.log?'log':'linear')+
+        ',y scale,'+(S.cal&&S.cal.fy.log?'log':'linear')+'\n'+
+        '# trace,slope,se,R2,x_from,x_to,n_anchors\n';
+  S.traces.forEach(tr=>{ const B=tr.analysis;
+    t+='# '+tr.name+','+(B&&B.best?[B.best.m,B.best.se,B.best.r2,
+        B.xs[B.best.i],B.xs[B.best.j]].join(','):',,,,')+','+tr.anchors.length+'\n'; });
+  t+='trace,x_'+xu+',y_'+yu+'\n';
+  S.traces.forEach(tr=>{ for(const q of (tr.data||[])) t+=tr.name+','+q.x+','+q.y+'\n'; });
   try{ await navigator.clipboard.writeText(t); $('bCopy').textContent='copied ✓';
        setTimeout(()=>$('bCopy').textContent='Copy CSV',1400); }
   catch(e){ $('bCopy').textContent='copy blocked'; }
@@ -934,7 +1313,7 @@ addEventListener('drop',e=>{e.preventDefault();
 /* keep settings across a republish, if the host offers it */
 (function(){
   const h=self.claude&&self.claude.hot; if(!h) return;
-  const ids=['xmin','xmax','ymin','ymax','xunit','yunit','xlog','ylog','mode','base','tol','sm','win'];
+  const ids=['xunit','yunit','xlog','ylog','mode','base','tol','sm','win'];
   const read=()=>Object.fromEntries(ids.map(i=>[i,$(i).value]));
   h.snapshot(read);
   h.ready(d=>{ if(!d)return; ids.forEach(i=>{ if(d[i]!=null){$(i).value=d[i];} });
