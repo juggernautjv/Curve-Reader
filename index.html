@@ -341,10 +341,26 @@ async function useImage(file){
 function sizeWork(w,h){
   if(!w||!h) return;
   const s=Math.min(1,WORKW/w);
-  work.width=Math.round(w*s); work.height=Math.round(h*s);
-  work.dirty=false;
+  const nw=Math.round(w*s), nh=Math.round(h*s), ow=work.width, oh=work.height;
+  work.width=nw; work.height=nh; work.dirty=false;
+  if(ow&&oh&&S.pts.length===4&&Math.abs(ow/oh-nw/nh)<0.02){
+    const kx=nw/ow, ky=nh/oh;                       // same shape, just rescale what's placed
+    S.pts=S.pts.map(q=>({x:q.x*kx,y:q.y*ky})); buildCal(); return;
+  }
   S.pts=[]; S.data=[]; S.colour=null; S.manPath=[]; S.analysis=null;
-  $('swatch').style.background=''; buildCal();
+  $('swatch').style.background=''; $('cands').innerHTML=''; buildCal();
+  startMarking();
+}
+function startMarking(){
+  S.marking=true; S.pts=[]; S.picking=false; S.manual=false;
+  $('bMark').classList.add('on'); $('bTrace').classList.remove('on');
+  $('bPick').classList.remove('on'); showStep(0);
+}
+function autoFind(){
+  if(S.pts.length!==4) return;
+  const c=detectCurves(); showCands(c);
+  if(c.length){ showStep(2); toast('Found '+c.length+' trace'+(c.length>1?'s':'')+' \u2014 reading'); }
+  else toast('No trace found. Tap \u201cTrace with finger\u201d and drag along the curve.',1);
 }
 
 /* ---------- frame pipeline ---------- */
@@ -755,7 +771,7 @@ function hint(){
   const h=$('hint');
   if(S.picking) h.innerHTML='<b>Tap the curve</b> to sample its colour.';
   else if(S.manual) h.innerHTML='<b>Drag along the curve</b>'+(S.snap?' — it snaps to the nearest trace pixel':'')+'. Release to finish.';
-  else if(S.marking) h.innerHTML='<b>Tap corner '+(S.pts.length+1)+' of 4</b> — '+
+  else if(S.pts.length<4) h.innerHTML='<b>Tap corner '+(S.pts.length+1)+' of 4</b> on the plot box — '+
       ['bottom-left','bottom-right','top-right','top-left'][Math.min(3,S.pts.length)];
   else if(S.pts.length===4&&!S.colour&&!S.manual) h.innerHTML='Box locked. <b>Step 2:</b> pick the curve colour.';
   else h.textContent='';
@@ -790,7 +806,7 @@ function evPt(e){
 }
 view.addEventListener('pointerdown',e=>{
   if(!work.width) return;
-  view.setPointerCapture(e.pointerId);
+  try{ view.setPointerCapture(e.pointerId); }catch(_){}
   const p=evPt(e);
   if(S.picking){
     setColour(sampleColour(p));
@@ -811,6 +827,10 @@ view.addEventListener('pointerdown',e=>{
   let bi=-1,bd=22/S.fit.s;
   S.pts.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<bd){bd=d;bi=i;}});
   if(bi>=0){S.drag=bi;S.loupe=p;}
+  else if(S.pts.length<4){                       // no button press needed
+    S.marking=true; $('bMark').classList.add('on');
+    S.pts.push(p); S.drag=S.pts.length-1; S.loupe=p;
+  }
   else if(S.analysis){ scrubFromX(p); }
 });
 view.addEventListener('pointermove',e=>{
@@ -828,7 +848,10 @@ view.addEventListener('pointermove',e=>{
 view.addEventListener('pointerup',()=>{
   if(S.manual&&S.manPath.length>4) commitManual();
   if(S.drag>=0&&S.pts.length===4) buildCal();
-  if(S.marking&&S.pts.length===4){S.marking=false;$('bMark').classList.remove('on');buildCal();showStep(1);}
+  if(S.marking&&S.pts.length===4){
+    S.marking=false; $('bMark').classList.remove('on'); buildCal();
+    showStep(1); setTimeout(autoFind,80);
+  }
   S.drag=-1; S.loupe=null;
 });
 function scrubFromX(p){
@@ -867,8 +890,10 @@ $('bShot').onclick=()=>$('shotIn').click();
 $('bFile').onclick=()=>$('fileIn').click();
 $('fileIn').onchange=e=>e.target.files[0]&&useImage(e.target.files[0]);
 $('shotIn').onchange=e=>e.target.files[0]&&useImage(e.target.files[0]);
-$('bMark').onclick=()=>{S.marking=!S.marking;if(S.marking){S.pts=[];S.data=[];buildCal();}
-  $('bMark').classList.toggle('on',S.marking);};
+$('bMark').onclick=()=>{
+  if(S.marking){ S.marking=false; $('bMark').classList.remove('on'); }
+  else { S.data=[]; S.analysis=null; startMarking(); }
+};
 $('bFreeze').onclick=()=>{ if(S.src!=='cam')return; S.frozen=!S.frozen;
   $('bFreeze').classList.toggle('on',S.frozen); $('bFreeze').textContent=S.frozen?'Go live':'Freeze'; };
 $('bFind').onclick=()=>{
