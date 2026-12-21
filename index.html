@@ -11,8 +11,31 @@
   --fg:#e8eaed; --dim:#8b9199; --accent:#ffb340; --accent2:#4ade80; --bad:#f87171;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);
-  font:14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overscroll-behavior:none}
+html{height:100%}
+body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--fg);
+  font:14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overscroll-behavior:none;
+  display:flex;flex-direction:column}
+#side{flex:0 0 auto;display:flex;flex-direction:column;min-height:0;max-height:54vh}
+#grip{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--line);
+  height:17px;display:flex;align-items:center;justify-content:center;
+  cursor:row-resize;touch-action:none;user-select:none;-webkit-user-select:none}
+#grip i{display:block;width:42px;height:4px;border-radius:3px;background:#3a4150}
+#grip:active i,#grip.on i{background:var(--accent)}
+@media (min-width:900px){
+  body{flex-direction:row}
+  #side{width:410px;max-height:none;height:100%}
+  #app{min-width:0}
+  #grip{height:auto;width:11px;border-top:none;border-left:1px solid var(--line);
+        cursor:col-resize}
+  #grip i{width:4px;height:42px}
+}
+@media (max-height:520px) and (orientation:landscape){
+  body{flex-direction:row}
+  #side{width:360px;max-height:none;height:100%}
+  #grip{height:auto;width:11px;border-top:none;border-left:1px solid var(--line);
+        cursor:col-resize}
+  #grip i{width:4px;height:42px}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .num{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
 button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);
@@ -29,13 +52,15 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
 <body>
 
 <style>
-#app{display:flex;flex-direction:column;height:100%}
+#app{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}
 #stage{position:relative;flex:1 1 auto;min-height:0;background:#000;overflow:hidden}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 #hint{position:absolute;left:0;right:0;top:0;padding:10px 12px;font-size:13px;
   background:linear-gradient(#000c,#0000);pointer-events:none}
 #hint b{color:var(--accent)}
+#bFreeze{position:absolute;top:8px;right:8px;z-index:5;background:#000000cc;
+  backdrop-filter:blur(4px);padding:7px 12px;font-size:12px}
 #splash{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
   justify-content:center;gap:14px;padding:26px;text-align:center;background:var(--bg)}
 #splash h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
@@ -52,10 +77,11 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
     <video id="video" playsinline muted autoplay></video>
     <canvas id="view"></canvas>
     <div id="hint"></div>
+    <button id="bFreeze" class="ghost" style="display:none">Freeze</button>
     <div id="splash">
       <h1>Curve Reader</h1>
-      <p>Point the camera at any 2D line graph. Mark the plot box, name the axes, pick the
-         curve colour — it reads the trace live and reports slope, growth rate and doubling time.</p>
+      <p>Point the camera at any 2D line graph. Name a few ticks on each axis, tap points along
+         the curve, and it reports slope, growth rate, doubling time and the error on them.</p>
       <div class="row">
         <button id="bCam" class="on">Start camera</button>
         <button id="bShot" class="ghost">Take a photo</button>
@@ -69,6 +95,8 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
   </div>
 </div>
 
+<div id="grip" title="Drag to resize · double-tap to collapse"><i></i></div>
+<div id="side">
 <style>
 #read{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--line);
   padding:8px 10px;display:flex;gap:8px;align-items:stretch}
@@ -87,8 +115,8 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
 </div>
 
 <style>
-#panel{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--line);
-  max-height:46vh;overflow:auto;padding:0 10px 12px;-webkit-overflow-scrolling:touch}
+#panel{flex:1 1 auto;background:var(--panel);border-top:1px solid var(--line);
+  min-height:0;overflow-y:auto;padding:0 10px 14px;-webkit-overflow-scrolling:touch}
 #steps{position:sticky;top:0;background:var(--panel);padding:9px 0 8px;display:flex;gap:6px;z-index:2}
 #steps button{flex:1 1 0;padding:8px 4px;font-size:12px;border-radius:8px}
 .step{display:none}.step.show{display:block}
@@ -207,6 +235,12 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
       <label style="flex:1 1 100%;margin:0">local window <span class="num" id="winV">15</span>% of x-range</label>
       <input id="win" type="range" min="4" max="50" value="15" style="width:100%">
     </div>
+    <div class="row">
+      <button id="bSpanAuto" class="on">Auto span</button>
+      <button id="bSpanManual" class="ghost">Pick span</button>
+      <button id="bSpanWide" class="ghost">Whole curve</button>
+    </div>
+    <div class="note" id="spanInfo">—</div>
     <canvas id="chart"></canvas>
     <input id="scrub" type="range" min="0" max="1000" value="500">
     <div class="note" id="phases">—</div>
@@ -225,6 +259,8 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
   </div>
 </div>
 
+</div>
+
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -241,6 +277,7 @@ const S={
   manual:false, manPath:[], snap:true, snapR:20,
   anchors:[], aDrag:-1, lost:false,
   traces:[], active:0,
+  span:{mode:'auto',x0:null,x1:null}, spanDrag:-1,
   xrefs:[], yrefs:[], cal:null, quad:null, armed:null, rDrag:null, assumed:[],
   H:null, Hinv:null,
   data:[], analysis:null, cursor:0.5,
@@ -406,6 +443,7 @@ async function startCam(){
     try{ await V.play(); }catch(e){ /* iOS may need the gesture; frames still arrive */ }
     S.src='cam'; S.frozen=false; S.img=null;
     $('splash').style.display='none';
+    $('bFreeze').style.display='block';
     if(V.videoWidth) sizeWork(V.videoWidth,V.videoHeight);
     toast('Camera live — step 1: mark the plot box');
     loop();
@@ -434,6 +472,7 @@ async function useImage(file){
     if(V.srcObject){V.srcObject.getTracks().forEach(t=>t.stop());V.srcObject=null;}
     S.src='img'; S.img=bmp; S.frozen=true;
     $('splash').style.display='none';
+    $('bFreeze').style.display='none';
     sizeWork(w,h);
     toast('Image loaded \u2014 step 1: mark the plot box');
     loop();
@@ -749,7 +788,18 @@ function analyse(){
     }
     if(best){ usedThr=thr; break; }
   }
+  if(S.span&&S.span.mode==='manual'&&S.span.x0!=null&&S.span.x1!=null){
+    const near=v=>{let b=0;for(let k=1;k<xs.length;k++) if(Math.abs(xs[k]-v)<Math.abs(xs[b]-v)) b=k; return b;};
+    let i=near(S.span.x0), j=near(S.span.x1);
+    if(j<i){const t2=i;i=j;j=t2;}
+    if(j-i>=3){ const r=linreg(xs,ys,i,j);
+      if(r){ best={i,j,L:xs[j]-xs[i],m:r.m,c:r.c,r2:r.r2,n:r.n,se:r.se,neff:r.neff}; usedThr='manual'; } }
+  }
   if(best){ const r=linreg(xs,ys,best.i,best.j); if(r){best.se=r.se;best.neff=r.neff;} }
+  if(best){                                   // the two readings the fit actually rests on
+    const near=v=>{let b=d[0];for(const q of d) if(Math.abs(q.x-v)<Math.abs(b.x-v)) b=q; return b;};
+    best.p0=near(xs[best.i]); best.p1=near(xs[best.j]);
+  }
   let mmax=0,imax=0;
   for(let i=0;i<local.length;i++) if(local[i]&&local[i].m>mmax){mmax=local[i].m;imax=i;}
   let lagEnd=null,statStart=null;
@@ -822,12 +872,21 @@ function paintRead(){
       +' (R²='+B.r2.toFixed(4)+', n='+B.n+')';
     if(A.exp&&B.m>0) t+=' · td '+fmt(Math.LN2/B.m)+' '+xu;
     if(isFinite(B.se)) t+=' · ±'+fmt(B.se)+' (1 s.e.)';
-    if(A.usedThr&&A.usedThr<0.995) t+=' · loose fit, R² floor '+A.usedThr;
+    if(A.usedThr==='manual') t+=' · span chosen by hand';
+    else if(A.usedThr&&A.usedThr<0.995) t+=' · loose fit, R² floor '+A.usedThr;
   } else t+='no straight stretch found';
   if(A.lagEnd!=null) t+=' · rise from '+fmt(A.lagEnd)+' '+xu;
   if(A.statStart!=null) t+=' · levels off '+fmt(A.statStart)+' '+xu;
   t+=' · peak y '+fmt(A.ymaxRaw)+' '+yu+' · '+S.data.length+' pts';
   $('phases').textContent=t;
+  const si=$('spanInfo');
+  if(B&&B.p0){
+    si.innerHTML='<b style="color:#ffb340">■</b> '+fmt(B.p0.x)+' '+xu+', '+fmt(B.p0.y)+' '+yu+
+      ' &nbsp;→&nbsp; <b style="color:#ffb340">▲</b> '+fmt(B.p1.x)+' '+xu+', '+fmt(B.p1.y)+' '+yu+
+      ' &nbsp; <span style="opacity:.65">'+(S.span.mode==='manual'?'hand-picked':'auto')+
+      ', '+B.n+' pts, '+(A.exp?'Δln y '+fmt(Math.log(Math.max(B.p1.y-num($('base').value),1e-12))
+        -Math.log(Math.max(B.p0.y-num($('base').value),1e-12))):'Δy '+fmt(B.p1.y-B.p0.y))+'</span>';
+  } else si.textContent='—';
   const cmp=$('cmp'); const rows=[];
   S.traces.forEach((tr,i)=>{
     const B=(i===S.active)?A:tr.analysis;
@@ -884,8 +943,17 @@ function paintChart(){
     cctx.beginPath();
     cctx.moveTo(X(xs[A.best.i]),Y(A.best.m*xs[A.best.i]+A.best.c));
     cctx.lineTo(X(xs[A.best.j]),Y(A.best.m*xs[A.best.j]+A.best.c));
-    cctx.strokeStyle='var(--accent)';cctx.strokeStyle='#ffb340';
+    cctx.strokeStyle='#ffb340';
     cctx.setLineDash([5,4]);cctx.lineWidth=1.5;cctx.stroke();cctx.setLineDash([]);
+    [[A.best.i,0],[A.best.j,1]].forEach(([ix,idx])=>{
+      const px=X(xs[ix]), py=Y(ys[ix]), R=6;
+      cctx.beginPath();
+      if(idx===0) cctx.rect(px-R,py-R,2*R,2*R);
+      else { cctx.moveTo(px,py-R*1.25); cctx.lineTo(px+R*1.15,py+R*0.8);
+             cctx.lineTo(px-R*1.15,py+R*0.8); cctx.closePath(); }
+      cctx.fillStyle='#1a1200'; cctx.fill();
+      cctx.strokeStyle='#ffb340'; cctx.lineWidth=2; cctx.stroke();
+    });
   }
   // every trace, on shared axes
   S.traces.forEach((t,ti)=>{
@@ -972,6 +1040,37 @@ function paintView(){
       ctx.fillStyle='#e8eaed';ctx.fillText(t,q.x+15,q.y-7);
     }
   }
+  // the stretch the growth rate is actually computed from
+  const AA=S.analysis;
+  if(S.cal&&AA&&AA.best&&AA.best.p0&&S.data.length>1){
+    const B=AA.best;
+    ctx.beginPath(); let st=false;
+    for(const pt of S.data){
+      if(pt.x<Math.min(B.p0.x,B.p1.x)-1e-9||pt.x>Math.max(B.p0.x,B.p1.x)+1e-9) continue;
+      const k=toPix(pt.x,pt.y); if(!k||!isFinite(k.x)) continue;
+      const q=D(k); st?ctx.lineTo(q.x,q.y):(ctx.moveTo(q.x,q.y),st=true);
+    }
+    ctx.strokeStyle='#ffb340'; ctx.lineWidth=6; ctx.globalAlpha=.32; ctx.stroke();
+    ctx.globalAlpha=1; ctx.lineWidth=2.6; ctx.stroke();
+    [[B.p0,0],[B.p1,1]].forEach(([pp,idx])=>{
+      const k=toPix(pp.x,pp.y); if(!k||!isFinite(k.x)) return;
+      const q=D(k), act=(S.spanDrag===idx), R=act?11:8.5;
+      ctx.beginPath();
+      if(idx===0){ ctx.rect(q.x-R,q.y-R,2*R,2*R); }          // start: square
+      else { ctx.moveTo(q.x,q.y-R*1.25); ctx.lineTo(q.x+R*1.15,q.y+R*0.8);
+             ctx.lineTo(q.x-R*1.15,q.y+R*0.8); ctx.closePath(); }   // end: triangle
+      ctx.fillStyle='#1a1200'; ctx.fill();
+      ctx.strokeStyle='#ffb340'; ctx.lineWidth=2.5; ctx.stroke();
+      const lab=fmt(pp.x)+', '+fmt(pp.y);
+      ctx.font='600 11px ui-monospace,monospace';
+      const tw=ctx.measureText(lab).width;
+      const lx=Math.max(4,Math.min(q.x-tw/2-5,view.clientWidth-tw-14));
+      const ly=idx===0?q.y-R-21:q.y+R+5;
+      ctx.fillStyle='#1a1200ee'; ctx.fillRect(lx,ly,tw+10,17);
+      ctx.strokeStyle='#ffb34066'; ctx.lineWidth=1; ctx.strokeRect(lx,ly,tw+10,17);
+      ctx.fillStyle='#ffb340'; ctx.fillText(lab,lx+5,ly+12);
+    });
+  }
   if(S.anchors.length){
     const ac=S.traces[S.active].col;
     S.anchors.forEach((a,i)=>{
@@ -1015,24 +1114,36 @@ addEventListener('error',e=>toast('Error: '+(e.message||e.error||'unknown'),1));
 addEventListener('unhandledrejection',e=>
   toast('Error: '+((e.reason&&e.reason.message)||e.reason||'unknown'),1));
 
+/* ---------- which stretch of the curve the rate comes from ---------- */
+function updateSpanUI(){
+  const man=S.span&&S.span.mode==='manual';
+  const a=$('bSpanAuto'), m=$('bSpanManual');
+  if(a) a.classList.toggle('on',!man);
+  if(m) m.classList.toggle('on',man);
+}
+function setSpanAuto(){ S.span={mode:'auto',x0:null,x1:null}; updateSpanUI(); syncActive(); }
+function setSpanManual(x0,x1){ S.span={mode:'manual',x0,x1}; updateSpanUI(); syncActive(); }
+
 /* ---------- traces: one calibration, several curves ---------- */
 const TCOL=['#4ade80','#60a5fa','#f472b6','#fbbf24'];
 const TNAME=['A','B','C','D'];
-function makeTrace(i){ return {name:TNAME[i],col:TCOL[i],anchors:[],data:[],analysis:null,colour:null}; }
+function makeTrace(i){ return {name:TNAME[i],col:TCOL[i],anchors:[],data:[],analysis:null,
+  colour:null,span:{mode:'auto',x0:null,x1:null}}; }
 function syncActive(){
   const t=S.traces[S.active]; if(!t) return;
-  t.anchors=S.anchors; t.data=S.data; t.analysis=S.analysis; t.colour=S.colour;
+  t.anchors=S.anchors; t.data=S.data; t.analysis=S.analysis; t.colour=S.colour; t.span=S.span;
 }
 function loadActive(i){
   S.active=i; const t=S.traces[i];
   S.anchors=t.anchors; S.data=t.data; S.analysis=t.analysis; S.colour=t.colour;
-  S.aDrag=-1; S.manPath=[];
+  S.span=t.span||{mode:'auto',x0:null,x1:null};
+  S.aDrag=-1; S.manPath=[]; S.spanDrag=-1; updateSpanUI();
 }
 function recomputeAll(){
   syncActive(); const keep=S.active;
   for(let i=0;i<S.traces.length;i++){
     const t=S.traces[i];
-    S.anchors=t.anchors; S.data=t.data; S.analysis=t.analysis;
+    S.anchors=t.anchors; S.data=t.data; S.analysis=t.analysis; S.span=t.span;
     if(t.anchors.length>=2){ anchorsToData(); analyse(); t.data=S.data; t.analysis=S.analysis; }
   }
   loadActive(keep);
@@ -1091,7 +1202,9 @@ function renderRefs(){
 /* ---------- hints ---------- */
 function hint(){
   const h=$('hint');
-  if(S.aDrag>=0) h.innerHTML='<b>Drag to position</b> — the loupe shows the pixel under your finger.';
+  if(S.spanDrag>=0) h.innerHTML='<b>Choosing the fitted stretch</b> — only points between the '+
+      'square and the triangle are used.';
+  else if(S.aDrag>=0) h.innerHTML='<b>Drag to position</b> — the loupe shows the pixel under your finger.';
   else if(S.picking) h.innerHTML='<b>Tap the curve</b> to sample its colour.';
   else if(S.manual) h.innerHTML='<b>Drag along the curve</b>'+(S.snap?' — it snaps to the nearest trace pixel':'')+'. Release to finish.';
   else if(S.armed) h.innerHTML='<b>Tap a '+S.armed.toUpperCase()+
@@ -1116,8 +1229,7 @@ function loop(t){
   if(!work.width){ return; }
   if(S.src==='cam'&&!S.frozen){ if(!grab()) return; }
   else if(S.src==='img'&&!work.dirty){ grab(); work.dirty=true; }
-  S.traces=[makeTrace(0)]; loadActive(0); renderTraces();
-renderRefs(); buildCal(); sizeView();
+  sizeView();
   if(S.cal){
     if(S.auto&&S.colour&&!S.manual&&!S.anchors.length) extract();
     if(S.data.length) analyse();
@@ -1146,6 +1258,23 @@ view.addEventListener('pointerdown',e=>{
     S.picking=false; $('bPick').classList.remove('on');
     [...$('cands').children].forEach(x=>x.classList.remove('on'));
     showStep(2); return;
+  }
+
+  // ---- grab a span endpoint ----
+  if(S.analysis&&S.analysis.best&&S.analysis.best.p0){
+    const B=S.analysis.best;
+    let si=-1, sd=28/S.fit.s;
+    [[B.p0,0],[B.p1,1]].forEach(([pp,idx])=>{
+      const k=toPix(pp.x,pp.y); if(!k||!isFinite(k.x)) return;
+      const dd=Math.hypot(k.x-p.x,k.y-p.y); if(dd<sd){sd=dd;si=idx;}
+    });
+    if(si>=0){
+      if(S.span.mode!=='manual'){
+        S.span={mode:'manual',x0:B.p0.x,x1:B.p1.x}; updateSpanUI();
+        toast('Span set by hand — drag either marker');
+      }
+      S.spanDrag=si; S.loupe=p; return;
+    }
   }
 
   // ---- grab an existing axis tick ----
@@ -1184,6 +1313,12 @@ view.addEventListener('pointerdown',e=>{
 view.addEventListener('pointermove',e=>{
   if(!work.width) return;
   const p=evPt(e);
+  if(S.spanDrag>=0&&S.cal&&S.data.length){
+    const dd=toData(p.x,p.y);
+    let b=S.data[0]; for(const q of S.data) if(Math.abs(q.x-dd.x)<Math.abs(b.x-dd.x)) b=q;
+    if(S.spanDrag===0) S.span.x0=b.x; else S.span.x1=b.x;
+    S.loupe=p; return;
+  }
   if(S.rDrag){ S[S.rDrag.ax+'refs'][S.rDrag.i].p=p; S.loupe=p; buildCal();
     if(S.anchors.length) anchorsToData(); return; }
   if(S.aDrag>=0){ S.anchors[S.aDrag]=snapY(p); S.loupe=p; anchorsToData(); return; }
@@ -1198,6 +1333,7 @@ view.addEventListener('pointermove',e=>{
 view.addEventListener('pointerup',()=>{
   if(S.manual&&S.manPath.length>4) commitManual();
   if(S.aDrag>=0){ anchorsToData(); S.aDrag=-1; }
+  if(S.spanDrag>=0){ S.spanDrag=-1; syncActive(); }
   if(S.rDrag){ buildCal(); recomputeAll(); S.rDrag=null; }
   S.drag=-1; S.loupe=null;
 });
@@ -1246,13 +1382,26 @@ function arm(ax){
   $('bAxX').classList.toggle('on',S.armed==='x');
   $('bAxY').classList.toggle('on',S.armed==='y');
 }
+$('bSpanAuto').onclick=setSpanAuto;
+$('bSpanManual').onclick=()=>{
+  const B=S.analysis&&S.analysis.best;
+  if(B&&B.p0) setSpanManual(B.p0.x,B.p1.x);
+  else if(S.data.length>3) setSpanManual(S.data[0].x,S.data[S.data.length-1].x);
+  else { toast('Trace a curve first.',1); return; }
+  toast('Drag the square and the triangle to choose the stretch');
+};
+$('bSpanWide').onclick=()=>{
+  if(S.data.length<4){ toast('Trace a curve first.',1); return; }
+  setSpanManual(S.data[0].x,S.data[S.data.length-1].x);
+};
 $('bAxX').onclick=()=>arm('x');
 $('bAxY').onclick=()=>arm('y');
 $('bClearAx').onclick=()=>{ S.xrefs=[];S.yrefs=[];S.armed=null;
   $('bAxX').classList.remove('on');$('bAxY').classList.remove('on');
   renderRefs(); buildCal(); };
 $('bFreeze').onclick=()=>{ if(S.src!=='cam')return; S.frozen=!S.frozen;
-  $('bFreeze').classList.toggle('on',S.frozen); $('bFreeze').textContent=S.frozen?'Go live':'Freeze'; };
+  $('bFreeze').classList.toggle('on',S.frozen); $('bFreeze').textContent=S.frozen?'Go live':'Freeze';
+  toast(S.frozen?'Frame held \u2014 place ticks and points precisely':'Live again'); };
 $('bFind').onclick=()=>{
   if(S.src==='cam'&&!S.frozen){S.frozen=true;$('bFreeze').classList.add('on');$('bFreeze').textContent='Go live';}
   S.anchors=[]; S.auto=true; showCands(detectCurves());
@@ -1310,6 +1459,72 @@ addEventListener('drop',e=>{e.preventDefault();
   const f=[...(e.dataTransfer?.files||[])].find(f=>f.type.startsWith('image/'));
   if(f) useImage(f);});
 
+/* ---------- draggable split between image and controls ---------- */
+(function(){
+  const grip=$('grip'), side=$('side');
+  const isRow=()=>getComputedStyle(document.body).flexDirection==='row';
+  const KEY=m=>'cr-split-'+m;
+  let lastOpen=null;
+
+  function apply(px){
+    const row=isRow();
+    if(row){ side.style.width=px+'px'; side.style.height=''; side.style.maxHeight=''; }
+    else   { side.style.height=px+'px'; side.style.maxHeight='none'; side.style.width=''; }
+    try{ localStorage.setItem(KEY(row?'row':'col'),String(px)); }catch(e){}
+    sizeView();
+  }
+  function limits(){
+    const row=isRow();
+    const total=row?innerWidth:innerHeight;
+    return {min:row?240:58, max:Math.max(row?240:58, total-(row?320:170))};
+  }
+  function clamp(px){ const L=limits(); return Math.max(L.min,Math.min(L.max,px)); }
+  function restore(){
+    const row=isRow();
+    let v=null; try{ v=localStorage.getItem(KEY(row?'row':'col')); }catch(e){}
+    if(v&&isFinite(+v)) apply(clamp(+v));
+    else { side.style.width=''; side.style.height=''; side.style.maxHeight=''; sizeView(); }
+  }
+
+  let drag=false;
+  grip.addEventListener('pointerdown',e=>{
+    drag=true; grip.classList.add('on');
+    try{ grip.setPointerCapture(e.pointerId); }catch(_){}
+    e.preventDefault();
+  });
+  addEventListener('pointermove',e=>{
+    if(!drag) return;
+    const r=document.body.getBoundingClientRect();
+    apply(clamp(isRow() ? r.right-e.clientX : r.bottom-e.clientY));
+  });
+  addEventListener('pointerup',()=>{ if(drag){drag=false;grip.classList.remove('on');} });
+
+  let lastTap=0;
+  grip.addEventListener('pointerup',()=>{
+    const now=Date.now();
+    if(now-lastTap<320){
+      const L=limits(), cur=isRow()?side.offsetWidth:side.offsetHeight;
+      if(cur<=L.min+6){                       // already shut: open it again
+        const back=(lastOpen&&lastOpen>L.min+24) ? lastOpen
+                   : Math.round((isRow()?innerWidth:innerHeight)*0.45);
+        apply(clamp(back));
+      } else {
+        lastOpen=cur; apply(L.min);
+        toast('Controls collapsed — double-tap the bar to bring them back');
+      }
+    }
+    lastTap=now;
+  });
+
+  let mode=isRow();
+  addEventListener('resize',()=>{
+    if(isRow()!==mode){ mode=isRow(); restore(); }
+    else { const px=isRow()?side.offsetWidth:side.offsetHeight;
+           if(side.style.width||side.style.height) apply(clamp(px)); }
+  });
+  restore();
+})();
+
 /* keep settings across a republish, if the host offers it */
 (function(){
   const h=self.claude&&self.claude.hot; if(!h) return;
@@ -1321,7 +1536,9 @@ addEventListener('drop',e=>{e.preventDefault();
     buildCal(); });
 })();
 
-sizeView();
+/* ---------- boot ---------- */
+S.traces=[makeTrace(0)]; loadActive(0); renderTraces();
+renderRefs(); buildCal(); sizeView();
 </script>
 </body>
 </html>
