@@ -168,6 +168,7 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
       <button id="bAxY">+ Y tick</button>
       <span class="badge" id="calState">need 2 x, 2 y</span>
     </div>
+    <div id="refX"></div><div id="refY"></div>
     <div class="note">Tap 2–4 points along each axis at ticks you can name, then type what each
       one is. A best-fit line through your taps straightens the axis for you, so the taps need
       only be close. Three or more ticks let it work out linear vs log by itself.</div>
@@ -181,7 +182,6 @@ label{display:block;font-size:11px;color:var(--dim);margin:0 0 3px 1px;text-tran
       <div><label>y scale</label><select id="ylog">
         <option value="auto">auto</option><option value="0">linear</option><option value="1">log</option></select></div>
     </div>
-    <div id="refX"></div><div id="refY"></div>
     <div class="row"><button id="bClearAx" class="ghost">Clear axes</button></div>
     <div class="note">Shoot the plot square-on. Axis calibration corrects rotation and scale,
       but not keystone from a steep angle.</div>
@@ -1180,6 +1180,13 @@ function renderRefs(){
   for(const ax of ['x','y']){
     const box=$('ref'+ax.toUpperCase()), list=S[ax+'refs'];
     box.innerHTML='';
+    if(list.length){
+      const h=document.createElement('div');
+      h.style.cssText='font-size:11px;color:var(--dim);margin:7px 0 2px 1px;'+
+        'text-transform:uppercase;letter-spacing:.05em';
+      h.textContent=ax.toUpperCase()+' ticks — type what each reads';
+      box.appendChild(h);
+    }
     list.forEach((r,i)=>{
       const row=document.createElement('div'); row.className='refrow';
       const tag=document.createElement('span'); tag.className='rtag';
@@ -1290,7 +1297,12 @@ view.addEventListener('pointerdown',e=>{
     S.armed=null; $('bAxX').classList.remove('on'); $('bAxY').classList.remove('on');
     renderRefs(); buildCal(); S.loupe=null;
     const box=$('ref'+ax.toUpperCase()), inp=box.querySelectorAll('input');
-    if(inp.length) inp[inp.length-1].focus();
+    if(inp.length){
+      const last=inp[inp.length-1];
+      try{ last.scrollIntoView({block:'center',behavior:'smooth'}); }catch(_){}
+      setTimeout(()=>{ try{ last.focus({preventScroll:false}); }catch(_){ last.focus(); } },60);
+    }
+    toast('Type what that '+ax.toUpperCase()+' tick reads');
     return;
   }
   if(!S.cal){ toast('Add 2 ticks on each axis first, and name them.',1); return; }
@@ -1379,6 +1391,7 @@ $('fileIn').onchange=e=>e.target.files[0]&&useImage(e.target.files[0]);
 $('shotIn').onchange=e=>e.target.files[0]&&useImage(e.target.files[0]);
 function arm(ax){
   S.armed = (S.armed===ax) ? null : ax;
+  if(S.armed) showStep(0);
   $('bAxX').classList.toggle('on',S.armed==='x');
   $('bAxY').classList.toggle('on',S.armed==='y');
 }
@@ -1516,11 +1529,13 @@ addEventListener('drop',e=>{e.preventDefault();
     lastTap=now;
   });
 
-  let mode=isRow();
+  let mode=isRow(), lastW=innerWidth;
   addEventListener('resize',()=>{
-    if(isRow()!==mode){ mode=isRow(); restore(); }
-    else { const px=isRow()?side.offsetWidth:side.offsetHeight;
-           if(side.style.width||side.style.height) apply(clamp(px)); }
+    if(isRow()!==mode){ mode=isRow(); lastW=innerWidth; restore(); return; }
+    if(innerWidth===lastW) { sizeView(); return; }   // keyboard opening, not a real resize
+    lastW=innerWidth;
+    const px=isRow()?side.offsetWidth:side.offsetHeight;
+    if(side.style.width||side.style.height) apply(clamp(px)); else sizeView();
   });
   restore();
 })();
